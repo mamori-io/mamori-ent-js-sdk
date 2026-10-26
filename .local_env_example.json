@@ -9,6 +9,8 @@
     "MAMORI_ORACLE_PORT": "1521",
     "MAMORI_ORACLE_SID": "ORCL",
     "MAMORI_SQLSERVER_DATASOURCE": "ss2014",
+    "MAMORI_PRESIDIO_ANALYZER_URL": "http://localhost:5002",
+    "MAMORI_PRESIDIO_ANONYMIZER_URL": "http://localhost:5001",
     "MAMORI_SSH_VPN_HOST": "localhost",
     "MAMORI_CREDENTIAL_ROLE": "db_credentials",
     "MAMORI_LDAP_PROVIDER": "localad",
