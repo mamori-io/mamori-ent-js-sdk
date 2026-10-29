@@ -1740,6 +1740,7 @@ export class MamoriService extends eventable.Eventable {
     username: string,
     provider: string,
     mfa_applies: string[],
+    options?: { [key: string]: string },
   ) {
     return this.callAPI(
       "PUT",
@@ -1747,6 +1748,7 @@ export class MamoriService extends eventable.Eventable {
       {
         provider,
         mfa_applies,
+        options: options || {},
       },
     );
   }

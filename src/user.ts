@@ -75,6 +75,16 @@ function joinMfaApplies(applies: Array<MFA_APPLY | string>): string {
     return applies.map((a) => String(a)).filter((a) => a.length > 0).join(",");
 }
 
+function encodeUserOptions(options?: { [key: string]: string }): string {
+    if (!options) {
+        return "";
+    }
+    return Object.keys(options)
+        .filter((k) => options[k] != null && String(options[k]) !== "")
+        .map((k) => k + "=" + String(options[k]).replace(/\r?\n/g, " "))
+        .join("\n");
+}
+
 
 class UserBase implements ISerializable {
     public constructor() {
@@ -247,6 +257,21 @@ export class User extends UserBase {
     }
 
     /**
+     * Restore a dropped Mamori user from the drop archive (hub procedure {@code RESTORE_USER}).
+     * Distinct from {@link UserBase.restorePassword} / {@code RESTORE_USER_PASSWORD_EX}.
+     */
+    public static restore(api: MamoriService, userId: number | string): Promise<any> {
+        return api.call("RESTORE_USER", "mamori", Number(userId));
+    }
+
+    /**
+     * List dropped users visible to the caller ({@code SYS.DROPPED_USERS}).
+     */
+    public static listDropped(api: MamoriService): Promise<any> {
+        return api.select("SELECT * FROM SYS.DROPPED_USERS");
+    }
+
+    /**
      * @param roleid  Unique Role name
      */
     public constructor(name: string) {
@@ -360,8 +385,8 @@ export class User extends UserBase {
      * await user.setAsServiceAccount(api, "192.168.1.100");
      */
     public setAsServiceAccount(api: MamoriService, allowedIp: string): Promise<any> {
-        return this.setMFAProvider(api, MFA_PROVIDER.SERVICE, {
-            ALLOWED_IP: allowedIp
+        return this.setScopedMFA(api, MFA_PROVIDER.SERVICE, MFA_SCOPES, {
+            ALLOWED_IP: allowedIp,
         });
     }
 
@@ -373,6 +398,7 @@ export class User extends UserBase {
         api: MamoriService,
         provider: MFA_PROVIDER | string,
         applies: Array<MFA_APPLY | string> = MFA_SCOPES,
+        options?: { [key: string]: string },
     ): Promise<any> {
         const sql =
             "CALL SYSCS_UTIL.SET_USER_SCOPED_MFA(" +
@@ -381,6 +407,8 @@ export class User extends UserBase {
             quoteSqlLiteral(String(provider)) +
             ", " +
             quoteSqlLiteral(joinMfaApplies(applies)) +
+            ", " +
+            quoteSqlLiteral(encodeUserOptions(options)) +
             ")";
         return api.select(sql);
     }
@@ -462,11 +490,13 @@ export class User extends UserBase {
         api: MamoriService,
         provider: MFA_PROVIDER | string,
         applies: Array<MFA_APPLY | string> = MFA_SCOPES,
+        options?: { [key: string]: string },
     ): Promise<any> {
         return api.set_user_scoped_mfa(
             this.username,
             String(provider),
             applies.map((a) => String(a)),
+            options,
         );
     }
 
@@ -539,6 +569,13 @@ export class DirectoryUser extends UserBase {
     public static build(user: any): User {
         let result = new User(user.username);
         return result;
+    }
+
+    /**
+     * Restore a dropped directory user from the drop archive (hub procedure {@code RESTORE_USER}).
+     */
+    public static restore(api: MamoriService, userId: number | string): Promise<any> {
+        return api.call("RESTORE_USER", "directory", Number(userId));
     }
 
     provider: string;

@@ -231,7 +231,7 @@ describe("mamori user scoped MFA tests", () => {
                 userApi.select(
                     "CALL SYSCS_UTIL.SET_USER_SCOPED_MFA('" +
                         k.username.replace(/'/g, "''") +
-                        "', 'pushtotp', 'portal_local_auth,resource_access')",
+                        "', 'pushtotp', 'portal_local_auth,resource_access', '')",
                 ),
             );
             assertSelectFailed("non-admin SET_USER_SCOPED_MFA", setDenied);
