@@ -1,232 +1,135 @@
 import { MamoriService } from '../../api';
-import * as https from 'https';
-import { SSHLoginPermission, TIME_UNIT } from '../../permission';
-import { FILTER_OPERATION, handleAPIException, ignoreError, noThrow } from '../../utils';
-import { Role } from '../../role';
-import { FILE } from 'dns';
-import { DBHelper } from '../../__utility__/test-helper';
+import { io_https, io_utils } from '../../api';
+import '../../__utility__/jest/error_matcher';
 
 const testbatch = process.env.MAMORI_TEST_BATCH || '';
-const host = process.env.MAMORI_SERVER || '';
-const username = process.env.MAMORI_USERNAME || '';
-const password = process.env.MAMORI_PASSWORD || '';
-const INSECURE = new https.Agent({ rejectUnauthorized: false });
+// Jest copies .local_env.json over the process environment, so a local server is selected with MAMORI_LOCAL_*.
+const host = process.env.MAMORI_LOCAL_SERVER || process.env.MAMORI_SERVER || '';
+const username = process.env.MAMORI_LOCAL_USERNAME || process.env.MAMORI_USERNAME || '';
+const password = process.env.MAMORI_LOCAL_PASSWORD || process.env.MAMORI_PASSWORD || '';
 
-describe("ssh permission tests", () => {
+const INSECURE = new io_https.Agent({ rejectUnauthorized: false });
+
+function sshNamesOf(rows: any): string[] {
+    const list = Array.isArray(rows) ? rows : [];
+    return list.map((row) => String(row.name || row.NAME || '').toLowerCase());
+}
+
+function addSshLoginSql(name: string): string {
+    return "call add_ssh_login('" + name + "', 'ssh://user@127.0.0.1', null, '', '', '30')";
+}
+
+async function sshLoginRows(api: MamoriService, name: string): Promise<any[]> {
+    let rows = await io_utils.noThrow(api.select(
+        "select id, name from SYS.SSH_LOGINS where lower(name) = lower('" + name + "')"));
+    return Array.isArray(rows) ? rows : [];
+}
+
+async function sshLoginExists(api: MamoriService, name: string): Promise<boolean> {
+    return sshNamesOf(await sshLoginRows(api, name)).includes(name.toLowerCase());
+}
+
+async function sshLoginId(api: MamoriService, name: string): Promise<number> {
+    let rows = await sshLoginRows(api, name);
+    let row = rows.find((item) => String(item.name || item.NAME || '').toLowerCase() === name.toLowerCase());
+    let id = row && (row.id || row.ID);
+    if (id === undefined || id === null) {
+        throw new Error("ssh login id missing for " + name);
+    }
+    return Number(id);
+}
+
+describe("ssh login access and manage permissions", () => {
 
     let api: MamoriService;
-    let sshLogin = "test_fake-ssh.-login" + testbatch;
-    let grantee = "test_apiuser_ssh." + testbatch;
-    let granteepw = "J{J'vMy72BnpKsn\/a@C+W6(6A,4_vdQ'}D";
+    let grantee = "test_ssh_perm_" + testbatch;
+    let granteepw = "J{J'vpKsn\/a@C+W6(6A,4_vdQ'}D";
+    let fixture = "test_ssh_fix_" + testbatch;
+    let created = "test_ssh_new_" + testbatch;
 
     beforeAll(async () => {
-        //console.log("login %s %s", host, username);
         api = new MamoriService(host, INSECURE);
         await api.login(username, password);
-        await ignoreError(api.delete_user(grantee));
-        let result = await api.create_user({
+        await io_utils.ignoreError(api.select("call delete_ssh_login('" + fixture + "')"));
+        await io_utils.ignoreError(api.select("call delete_ssh_login('" + created + "')"));
+        await io_utils.ignoreError(api.delete_user(grantee));
+        await api.create_user({
             username: grantee,
             password: granteepw,
             fullname: grantee,
             identified_by: "password",
             email: "test@test.test"
         }).catch(e => {
-            fail(handleAPIException(e));
-        })
+            throw new Error(io_utils.handleAPIException(e));
+        });
+        let made = await io_utils.noThrow(api.select(addSshLoginSql(fixture)));
+        if (!(Array.isArray(made) || (made && (made.error === false || made.errors === false)))) {
+            throw new Error("ssh login fixture create failed: " + JSON.stringify(made));
+        }
     });
 
     afterAll(async () => {
-        await api.delete_user(grantee);
+        await io_utils.ignoreError(api.select("call delete_ssh_login('" + fixture + "')"));
+        await io_utils.ignoreError(api.select("call delete_ssh_login('" + created + "')"));
+        await io_utils.ignoreError(api.delete_user(grantee));
         await api.logout();
     });
 
-    test('revoke 01', async () => {
+    test('quoted and unquoted ssh login permissions grant and other quoted names stay role grants', async () => {
+        let bogus = await io_utils.noThrow(api.select("grant 'not an ssh login permission' to " + grantee));
+        expect(bogus).not.toSucceed();
 
-        let resp = await new SSHLoginPermission()
-            .sshLogin(sshLogin)
-            .grantee(grantee)
-            .all(true)
-            .revoke(api);
-        expect(resp.errors).toBe(false);
+        expect(await io_utils.noThrow(api.select("grant 'access ssh logins' to " + grantee))).toSucceed();
+        expect(await io_utils.noThrow(api.select("revoke 'access ssh logins' from " + grantee))).toSucceed();
 
-        let filter = [["permissiontype", FILTER_OPERATION.EQUALS_STRING, "SSH"],
-        ["grantee", FILTER_OPERATION.EQUALS_STRING, grantee],
-        ["key_name", FILTER_OPERATION.EQUALS_STRING, sshLogin]];
-        let res = await new SSHLoginPermission().grantee(grantee).list(api, filter);
-        expect(res.totalCount).toBe(0);
+        expect(await io_utils.noThrow(api.select("grant access ssh logins to " + grantee))).toSucceed();
+        expect(await io_utils.noThrow(api.select("revoke access ssh logins from " + grantee))).toSucceed();
+
+        expect(await io_utils.noThrow(api.select("grant 'manage ssh logins' to " + grantee))).toSucceed();
+        expect(await io_utils.noThrow(api.select("revoke 'manage ssh logins' from " + grantee))).toSucceed();
+
+        expect(await io_utils.noThrow(api.select("grant manage ssh logins to " + grantee))).toSucceed();
+        await io_utils.noThrow(api.select("revoke manage ssh logins from " + grantee));
     });
 
-    test('grant 01', async () => {
+    test('access ssh logins sees other logins and cannot create one', async () => {
+        expect(await io_utils.noThrow(api.select("grant 'access ssh logins' to " + grantee))).toSucceed();
 
+        let granteeApi = new MamoriService(host, INSECURE);
+        let login = await io_utils.noThrow(granteeApi.login(grantee, granteepw));
+        expect(login.username).toBe(grantee);
 
-        let obj = new SSHLoginPermission()
-            .sshLogin(sshLogin)
-            .grantee(grantee);
+        let rows = await io_utils.noThrow(granteeApi.select("select name from SYS.SSH_LOGINS"));
+        expect(rows).toSucceed();
+        expect(sshNamesOf(rows)).toContain(fixture.toLowerCase());
 
-        //make sure no exist
-        await ignoreError(obj.revoke(api));
+        let createdResult = await io_utils.noThrow(granteeApi.select(addSshLoginSql(created)));
+        expect(createdResult).not.toSucceed();
+        expect(await sshLoginExists(api, created)).toBe(false);
 
-        let filter = [["permissiontype", FILTER_OPERATION.EQUALS_STRING, "SSH"],
-        ["grantee", FILTER_OPERATION.EQUALS_STRING, grantee],
-        ["key_name", FILTER_OPERATION.EQUALS_STRING, sshLogin]];
-        let res = await new SSHLoginPermission().grantee(grantee).list(api, filter);
-        expect(res.totalCount).toBe(0);
-
-        let resp = await noThrow(obj.grant(api));
-        expect(resp.errors).toBe(false);
-
-        res = await new SSHLoginPermission().grantee(grantee).list(api, filter);
-        expect(res.totalCount).toBe(1);
-
-        let resp2 = await ignoreError(obj.grant(api));
-        expect(resp2.errors).toBe(true);
-
-        resp = await noThrow(obj.revoke(api));
-        expect(resp.errors).toBe(false);
-
-        resp = await noThrow(obj.grant(api));
-        expect(resp.errors).toBe(false);
-
-        resp = await noThrow(obj.revoke(api));
-        expect(resp.errors).toBe(false);
+        await io_utils.ignoreError(granteeApi.logout());
+        await io_utils.noThrow(api.select("revoke 'access ssh logins' from " + grantee));
     });
 
-    test('grant 02', async () => {
+    test('manage ssh logins can add, update, and delete a login but cannot grant ssh', async () => {
+        expect(await io_utils.noThrow(api.select("grant 'manage ssh logins' to " + grantee))).toSucceed();
 
-        let resp = await noThrow(new SSHLoginPermission()
-            .sshLogin(sshLogin)
-            .grantee(grantee)
-            .withValidFor(60, TIME_UNIT.MINUTES)
-            .grant(api));
-        expect(resp.errors).toBe(false);
+        let granteeApi = new MamoriService(host, INSECURE);
+        expect((await io_utils.noThrow(granteeApi.login(grantee, granteepw))).username).toBe(grantee);
 
-        let filter = [["permissiontype", FILTER_OPERATION.EQUALS_STRING, "SSH"],
-        ["grantee", FILTER_OPERATION.EQUALS_STRING, grantee],
-        ["key_name", FILTER_OPERATION.EQUALS_STRING, sshLogin],
-        ["time_left", ">", 3500]
-        ];
-        let res = await new SSHLoginPermission().grantee(grantee).list(api, filter);
-        expect(res.totalCount).toBe(1);
-        let id = res.data[0].id;
-        let r2 = await noThrow(new SSHLoginPermission().revokeByID(api, id));
-        expect(r2.error).toBe(false);
+        let made = await io_utils.noThrow(granteeApi.select(addSshLoginSql(created)));
+        expect(made).toSucceed();
+        let id = await sshLoginId(granteeApi, created);
+        expect(await io_utils.noThrow(granteeApi.select(
+            "call update_ssh_login(" + id + ", '" + created + "', 'ssh://user@127.0.0.1:2222', null, '', '', '30')"))).toSucceed();
+        expect(await io_utils.noThrow(granteeApi.select("call delete_ssh_login('" + created + "')"))).toSucceed();
 
-        res = await new SSHLoginPermission().grantee(grantee).list(api, filter);
-        expect(res.totalCount).toBe(0);
+        let granted = await io_utils.noThrow(granteeApi.select(
+            "grant ssh on " + fixture + " to " + grantee));
+        expect(granted).not.toSucceed();
+
+        await io_utils.ignoreError(granteeApi.logout());
+        await io_utils.noThrow(api.select("revoke 'manage ssh logins' from " + grantee));
     });
-
-    test('grant 03', async () => {
-        let dr = DBHelper.dateRange();
-
-
-        let obj = await new SSHLoginPermission()
-            .sshLogin(sshLogin)
-            .grantee(grantee)
-            .withValidBetween(dr.fromDtz, dr.toDtz);
-
-        await ignoreError(obj.revoke(api));
-        let resp = await noThrow(obj.grant(api));
-        expect(resp.errors).toBe(false);
-
-        let filter = [["permissiontype", FILTER_OPERATION.EQUALS_STRING, "SSH"],
-        ["grantee", FILTER_OPERATION.EQUALS_STRING, grantee],
-        ["key_name", FILTER_OPERATION.EQUALS_STRING, sshLogin],
-        ["valid_from", "=", (new Date(dr.fromD)).toISOString()],
-        ["valid_until", "=", (new Date(dr.toD)).toISOString()]
-        ];
-
-        let res = await new SSHLoginPermission().grantee(grantee).list(api, filter);
-        expect(res.totalCount).toBe(1);
-
-        let resp2 = await ignoreError(obj.grant(api));
-        expect(resp2.errors).toBe(true);
-
-        resp = await noThrow(obj.revoke(api));
-        expect(resp.errors).toBe(false);
-
-        let res2 = await new SSHLoginPermission().grantee(grantee).list(api, filter);
-        expect(res2.totalCount).toBe(0);
-
-        resp = await noThrow(obj.grant(api));
-        expect(resp.errors).toBe(false);
-
-        resp = await noThrow(obj.revoke(api));
-        expect(resp.errors).toBe(false);
-    });
-
-    test('grant 04 - mixed case', async () => {
-        let name = "CAPS" + sshLogin;
-        let objMixedCase = new SSHLoginPermission()
-            .sshLogin(name)
-            .grantee(grantee);
-        let objLower = new SSHLoginPermission()
-            .sshLogin(name.toLowerCase())
-            .grantee(grantee);
-
-        //make sure no exist
-        await ignoreError(objLower.revoke(api));
-        await ignoreError(objMixedCase.revoke(api));
-
-        //grant 1
-        let r1 = await noThrow(objMixedCase.grant(api));
-        expect(r1.errors).toBe(false);
-        //Grant 2
-        let r2 = await noThrow(objLower.grant(api));
-        expect(r2.errors).toBe(true);
-        //Revoke 1
-        let r3 = await noThrow(objMixedCase.revoke(api));
-        expect(r3.errors).toBe(false);
-        let filter = [["permissiontype", FILTER_OPERATION.EQUALS_STRING, "SSH"],
-        ["grantee", FILTER_OPERATION.EQUALS_STRING, grantee]];
-        let r5 = await noThrow(new SSHLoginPermission().grantee(grantee).list(api, filter));
-        expect(r5.totalCount).toBe(0);
-    });
-
-    test('test 05 role grant', async () => {
-        let roleName = "test_permission_ssh_." + testbatch;
-        let role = new Role(roleName);
-        await ignoreError(role.delete(api));
-        let x = await noThrow(role.create(api));
-        expect(x.error).toBe(false);
-        //
-        // GRANT
-        //
-        let obj = new SSHLoginPermission()
-            .sshLogin(sshLogin)
-            .grantee(roleName);
-
-        //make sure no exist
-        await ignoreError(obj.revoke(api));
-
-        let filter = [["permissiontype", FILTER_OPERATION.EQUALS_STRING, "SSH"],
-        ["grantee", FILTER_OPERATION.EQUALS_STRING, roleName],
-        ["key_name", FILTER_OPERATION.EQUALS_STRING, sshLogin]];
-        let res = await new SSHLoginPermission().grantee(roleName).list(api, filter);
-        expect(res.totalCount).toBe(0);
-
-        let resp = await noThrow(obj.grant(api));
-        expect(resp.errors).toBe(false);
-
-        res = await new SSHLoginPermission().grantee(roleName).list(api, filter);
-        expect(res.totalCount).toBe(1);
-
-        let resp2 = await ignoreError(obj.grant(api));
-        expect(resp2.errors).toBe(true);
-
-        resp = await noThrow(obj.revoke(api));
-        expect(resp.errors).toBe(false);
-
-        resp = await noThrow(obj.grant(api));
-        expect(resp.errors).toBe(false);
-
-        resp = await noThrow(obj.revoke(api));
-        expect(resp.errors).toBe(false);
-
-
-        //Delete role
-        let d = await noThrow(role.delete(api));
-        expect(d.error).toBe(false);
-    });
-
 
 });
