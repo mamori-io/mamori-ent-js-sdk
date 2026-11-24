@@ -1,11 +1,15 @@
 import {
   appendChildTypedPath,
+  buildChildQuery,
   childFullNameSegment,
   chooseDatasourceChildLoad,
   filterHierarchyChildRows,
+  groupHierarchyRowsByDatabase,
   HierarchyChildRow,
+  iconForHierarchyNode,
   resolveDatasourceDatabaseName,
   resolveEffectiveDatabaseName,
+  shouldAutoExpandNode,
   shouldFallbackToSchemasNull,
 } from "../../utils/database-hierarchy-tree";
 
@@ -149,6 +153,25 @@ describe("database-hierarchy-tree helpers", () => {
     expect(names(filtered)).toEqual(["oracle193"]);
   });
 
+  test("filterHierarchyChildRows drops disabled datasources on root", () => {
+    expect(
+      names(
+        filterHierarchyChildRows({
+          parentType: "root",
+          canChangeDb: true,
+          hideHub: false,
+          nameFilterEnabled: false,
+          rows: [
+            { name: "live", type: "datasource", status: null },
+            { name: "off", type: "datasource", status: "disabled" },
+            { name: "padded", type: "datasource", status: "disabled   " },
+            { name: "ok", type: "datasource", status: "connection refused" },
+          ],
+        })
+      )
+    ).toEqual(["live", "ok"]);
+  });
+
   test("resolveEffectiveDatabaseName prefers field filter when !canChangeDb", () => {
     expect(
       resolveEffectiveDatabaseName({
@@ -260,5 +283,296 @@ describe("database-hierarchy-tree helpers", () => {
         datasourceType: 1,
       })
     ).toBe('"sakila"."sakila"');
+  });
+
+  test("iconForHierarchyNode maps types and special datasource names", () => {
+    expect(iconForHierarchyNode("datasource", "oracle193")).toBe("server");
+    expect(iconForHierarchyNode("datasource", "CIRRO")).toBe("mamori");
+    expect(iconForHierarchyNode("datasource", "hub")).toBe("mamori");
+    expect(iconForHierarchyNode("datasource", "SYS")).toBe("mamori");
+    expect(iconForHierarchyNode("database", "ORCL")).toBe("database");
+    expect(iconForHierarchyNode("schema", "HR")).toBe("folder");
+    expect(iconForHierarchyNode("table", "EMP")).toBe("table");
+    expect(iconForHierarchyNode("resultset", "rs1")).toBe("table");
+    expect(iconForHierarchyNode("view", "v1")).toBe("show");
+    expect(iconForHierarchyNode("procedure", "p1")).toBe("cog");
+    expect(iconForHierarchyNode("collection", "c1")).toBe("list");
+    expect(iconForHierarchyNode("column", "id")).toBe("column");
+    expect(iconForHierarchyNode("resultsetcolumn", "id")).toBe("column");
+    expect(iconForHierarchyNode("parameter", "x")).toBe("variable");
+  });
+
+  test("buildChildQuery root SQL matches DatasourceTree.fillNode", () => {
+    const result = buildChildQuery({
+      type: "root",
+      filtertype: "%",
+      hideHub: true,
+    });
+    expect(result.sortNeeded).toBe(false);
+    expect(result.query).toContain("FROM SYS.SYSREMOTESYSTEMS sys");
+    expect(result.query).toContain("sys.AUTHORIZED=1");
+    expect(result.query).toContain(
+      "exists (select 1 from SYS.DATASOURCES ds where ds.systemid = sys.systemid and ds.enabled)"
+    );
+    expect(result.query).toContain(
+      "lower(rtrim(cast(sys.status as varchar(256)))) <> 'disabled'"
+    );
+    expect(result.query).toContain("upper(sys.SYSTEMNAME) <> 'HUB'");
+    expect(result.query).toContain("'%' = '%' or upper(t.TYPENAME) = upper('%')");
+  });
+
+  test("buildChildQuery datasource uses chooseDatasourceChildLoad", () => {
+    const databases = buildChildQuery({
+      type: "datasource",
+      systemId: 42,
+      itemId: 42,
+      datasource_type: 9,
+      schemaIsDb: false,
+      canChangeDb: true,
+      resolvedDatabase: null,
+    });
+    expect(databases.query).toBe("call get_remote_databases(42)");
+    expect(databases.loadStrategy).toEqual({ call: "get_remote_databases" });
+
+    const schemas = buildChildQuery({
+      type: "datasource",
+      systemId: 7,
+      itemId: 7,
+      datasource_type: 2,
+      schemaIsDb: false,
+      canChangeDb: false,
+      resolvedDatabase: "ORCLPDB1",
+    });
+    expect(schemas.query).toBe("call get_remote_schemas(7, 'ORCLPDB1')");
+    expect(schemas.loadStrategy).toEqual({
+      call: "get_remote_schemas",
+      databaseName: "ORCLPDB1",
+    });
+
+    const volt = buildChildQuery({
+      type: "datasource",
+      systemId: 3,
+      itemId: 3,
+      datasource_type: 310,
+      schemaIsDb: false,
+      canChangeDb: false,
+      resolvedDatabase: null,
+    });
+    expect(volt.query).toBe(
+      "call get_remote_objects(3, 'database', 'default')"
+    );
+  });
+
+  test("buildChildQuery database/schema/table/procedure/resultsets SQL", () => {
+    expect(
+      buildChildQuery({
+        type: "database",
+        systemId: 5,
+        itemId: "AdventureWorks",
+      }).query
+    ).toBe("call get_remote_schemas(5, 'AdventureWorks')");
+
+    const schema = buildChildQuery({
+      type: "schema",
+      systemId: 5,
+      itemId: "dbo",
+      databaseName: "AdventureWorks",
+    });
+    expect(schema.query).toBe(
+      "call get_remote_objects(5, 'AdventureWorks', 'dbo')"
+    );
+    expect(schema.sortNeeded).toBe(true);
+
+    const table = buildChildQuery({
+      type: "table",
+      fullname: '"mssql"."AdventureWorks"."dbo"."Employees"',
+      typedPath: [
+        { name: "mssql", type: "datasource" },
+        { name: "AdventureWorks", type: "database" },
+        { name: "dbo", type: "schema" },
+        { name: "Employees", type: "table" },
+      ],
+      schemaIsDb: false,
+      canChangeDb: true,
+    });
+    expect(table.query).toBe(
+      'describe_query select * from "mssql"."AdventureWorks"."dbo"."Employees"'
+    );
+
+    expect(
+      buildChildQuery({
+        type: "procedure",
+        systemId: 5,
+        databaseName: "AdventureWorks",
+        name: "usp_Get",
+        path: ["mssql", "AdventureWorks", "dbo", "usp_Get"],
+      }).query
+    ).toBe(
+      "CALL GET_REMOTE_PROCEDURE_PARAMETERS(5, 'AdventureWorks', 'dbo', 'usp_Get')"
+    );
+
+    expect(
+      buildChildQuery({
+        type: "procedure",
+        systemId: 5,
+        databaseName: "db",
+        name: "p",
+        path: ["ds", "p"],
+      }).query
+    ).toBe("CALL GET_REMOTE_PROCEDURE_PARAMETERS(5, 'db', '*', 'p')");
+
+    expect(
+      buildChildQuery({
+        type: "resultsets",
+        databaseName: "oracle193",
+      }).query
+    ).toBe("call result_set_info('oracle193', null)");
+
+    expect(
+      buildChildQuery({
+        type: "resultset",
+        name: "rs1",
+        path: ["oracle193", "Result Sets", "rs1"],
+      }).query
+    ).toBe("call result_set_info('oracle193', 'rs1')");
+  });
+
+  test("appendChildTypedPath copies system_id from datasource child", () => {
+    const next = appendChildTypedPath({
+      parentTypedPath: [],
+      parentType: "root",
+      child: {
+        name: "oracle193",
+        type: "datasource",
+        systemid: 99,
+      } as HierarchyChildRow,
+      canChangeDb: false,
+      schemaIsDb: false,
+    });
+    expect(next[0]).toMatchObject({
+      name: "oracle193",
+      type: "datasource",
+      system_id: 99,
+    });
+  });
+
+  test("shouldAutoExpandNode opens matching nodes at every level", () => {
+    const filters = {
+      datasourceNameFilter: "test_pg14",
+      databaseNameFilter: "mamori",
+      schemaNameFilter: "dev",
+      objectNameFilter: "",
+    };
+
+    expect(
+      shouldAutoExpandNode({
+        type: "datasource",
+        name: "test_pg14",
+        filters,
+      })
+    ).toBe(true);
+    expect(
+      shouldAutoExpandNode({
+        type: "datasource",
+        name: "oracle193",
+        filters,
+      })
+    ).toBe(false);
+
+    expect(
+      shouldAutoExpandNode({
+        type: "database",
+        name: "mamori_app",
+        filters,
+      })
+    ).toBe(true);
+    expect(
+      shouldAutoExpandNode({
+        type: "database",
+        name: "other",
+        filters,
+      })
+    ).toBe(false);
+
+    expect(
+      shouldAutoExpandNode({
+        type: "schema",
+        name: "dev",
+        filters,
+      })
+    ).toBe(true);
+    expect(
+      shouldAutoExpandNode({
+        type: "schema",
+        name: "public",
+        filters,
+      })
+    ).toBe(false);
+
+    expect(
+      shouldAutoExpandNode({
+        type: "schema",
+        name: "dev",
+        filters: { ...filters, schemaNameFilter: "" },
+      })
+    ).toBe(false);
+
+    expect(
+      shouldAutoExpandNode({
+        type: "table",
+        name: "users",
+        filters: { ...filters, objectNameFilter: "user" },
+      })
+    ).toBe(true);
+  });
+
+  test("groupHierarchyRowsByDatabase inserts subheadings under flat datasource schemas", () => {
+    const rows: HierarchyChildRow[] = [
+      { name: "Result Sets", type: "resultsets" },
+      { name: "SYS", type: "schema", databasename: "ORCL" },
+      { name: "HR", type: "schema", databasename: "ORCLPDB1" },
+      { name: "SCOTT", type: "schema", databasename: "ORCLPDB1" },
+    ];
+
+    const grouped = groupHierarchyRowsByDatabase(rows, { schemaIsDb: false });
+    expect(names(grouped)).toEqual([
+      "Result Sets",
+      "ORCL",
+      "SYS",
+      "ORCLPDB1",
+      "HR",
+      "SCOTT",
+    ]);
+    expect(grouped[1]).toMatchObject({
+      type: "database-group",
+      name: "ORCL",
+      databasename: "ORCL",
+    });
+    expect(grouped[3]).toMatchObject({
+      type: "database-group",
+      name: "ORCLPDB1",
+    });
+  });
+
+  test("groupHierarchyRowsByDatabase skips schema-as-db and database children", () => {
+    expect(
+      groupHierarchyRowsByDatabase(
+        [
+          { name: "sakila", type: "schema", databasename: "sakila" },
+          { name: "world", type: "schema", databasename: "world" },
+        ],
+        { schemaIsDb: true }
+      ).map((r) => r.name)
+    ).toEqual(["sakila", "world"]);
+
+    expect(
+      groupHierarchyRowsByDatabase(
+        [
+          { name: "AdventureWorks", type: "database" },
+          { name: "master", type: "database" },
+        ],
+        { schemaIsDb: false }
+      ).map((r) => r.name)
+    ).toEqual(["AdventureWorks", "master"]);
   });
 });

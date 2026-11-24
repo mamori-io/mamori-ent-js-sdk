@@ -16,12 +16,12 @@ import {
 } from "../../utils/database-hierarchy-path";
 
 describe("database-hierarchy-path helpers", () => {
-  test("emptyPathFields and createPathRow default to wildcards", () => {
+  test("emptyPathFields and createPathRow default to empty", () => {
     expect(emptyPathFields()).toEqual({
-      datasource: "*",
-      database: "*",
-      schema: "*",
-      object: "*",
+      datasource: "",
+      database: "",
+      schema: "",
+      object: "",
     });
     expect(createPathRow()).toEqual(emptyPathFields());
   });
@@ -95,7 +95,7 @@ describe("database-hierarchy-path helpers", () => {
     });
   });
 
-  test("fieldsFromTypedPath flat/short path leaves unused levels as *", () => {
+  test("fieldsFromTypedPath flat/short path leaves unused levels empty", () => {
     const fields = fieldsFromTypedPath(
       [
         { name: "mongo1", type: "datasource" },
@@ -105,8 +105,8 @@ describe("database-hierarchy-path helpers", () => {
     );
     expect(fields).toEqual({
       datasource: "mongo1",
-      database: "*",
-      schema: "*",
+      database: "",
+      schema: "",
       object: "users",
     });
   });
@@ -122,7 +122,7 @@ describe("database-hierarchy-path helpers", () => {
     expect(fields.schema).toBe("myschema");
     expect(fields.object).toBe("myview");
     // Without schema_is_same_as_db, do not mirror schema into Database
-    expect(fields.database).toBe("*");
+    expect(fields.database).toBe("");
   });
 
   test("fieldsFromTypedPath Oracle flat schema path does not mirror schema into Database", () => {
@@ -136,7 +136,7 @@ describe("database-hierarchy-path helpers", () => {
     );
     expect(fields).toEqual({
       datasource: "oracle193",
-      database: "*",
+      database: "",
       schema: "CRED01",
       object: "SELECT_TEXT_TEST",
     });
@@ -205,12 +205,12 @@ describe("database-hierarchy-path helpers", () => {
     expect(buildFederatedFullName(emptyPathFields())).toBe("");
   });
 
-  test("fieldsFromTypedPath missing levels stay *", () => {
+  test("fieldsFromTypedPath missing levels stay empty", () => {
     expect(fieldsFromTypedPath([{ name: "ds1", type: "datasource" }])).toEqual({
       datasource: "ds1",
-      database: "*",
-      schema: "*",
-      object: "*",
+      database: "",
+      schema: "",
+      object: "",
     });
     expect(fieldsFromTypedPath(null)).toEqual(emptyPathFields());
   });
@@ -231,6 +231,7 @@ describe("database-hierarchy-path helpers", () => {
       databaseNameFilter: "sakila",
       schemaNameFilter: "sakila",
       objectNameFilter: "actor",
+      columnNameFilter: "",
     });
 
     expect(
@@ -245,6 +246,7 @@ describe("database-hierarchy-path helpers", () => {
       databaseNameFilter: "ORCL",
       schemaNameFilter: "",
       objectNameFilter: "",
+      columnNameFilter: "",
     });
   });
 
@@ -258,14 +260,14 @@ describe("database-hierarchy-path helpers", () => {
     expect(clearLowerFields(start, "database")).toEqual({
       datasource: "ds1",
       database: "db1",
-      schema: "*",
-      object: "*",
+      schema: "",
+      object: "",
     });
     expect(clearLowerFields(start, "datasource")).toEqual({
       datasource: "ds1",
-      database: "*",
-      schema: "*",
-      object: "*",
+      database: "",
+      schema: "",
+      object: "",
     });
   });
 
@@ -312,7 +314,7 @@ describe("database-hierarchy-path helpers", () => {
     expect(pasted.activeIndex).toBe(0);
     expect(pasted.rows[0]).toEqual({
       datasource: "oracle193",
-      database: "*",
+      database: "",
       schema: "HR",
       object: "EMP",
     });

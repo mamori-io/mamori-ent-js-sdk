@@ -9,6 +9,8 @@ export type PathFields = {
   database: string;
   schema: string;
   object: string;
+  /** Present when the optional Column field is in use (defaults to "" when appended). */
+  column?: string;
 };
 
 export type TypedPathNode = {
@@ -17,6 +19,7 @@ export type TypedPathNode = {
   datatype?: string;
   schema_is_same_as_db?: boolean | string | number;
   can_switch_db?: boolean | string | number;
+  system_id?: string | number;
 };
 
 /** Read hierarchy flags from the datasource node in a typed path, if present. */
@@ -36,9 +39,20 @@ export function flagsFromTypedPath(
   return {};
 }
 
-export type PathLevel = "datasource" | "database" | "schema" | "object";
+export type PathLevel =
+  | "datasource"
+  | "database"
+  | "schema"
+  | "object"
+  | "column";
 
-const LEVELS: PathLevel[] = ["datasource", "database", "schema", "object"];
+export const LEVELS: PathLevel[] = [
+  "datasource",
+  "database",
+  "schema",
+  "object",
+  "column",
+];
 
 const OBJECT_TYPES: { [key: string]: boolean } = {
   table: true,
@@ -48,13 +62,56 @@ const OBJECT_TYPES: { [key: string]: boolean } = {
   resultset: true,
 };
 
+const COLUMN_TYPES: { [key: string]: boolean } = {
+  column: true,
+  resultsetcolumn: true,
+};
+
 export function emptyPathFields(): PathFields {
   return {
-    datasource: "*",
-    database: "*",
-    schema: "*",
-    object: "*",
+    datasource: "",
+    database: "",
+    schema: "",
+    object: "",
   };
+}
+
+/** Column field may be appended beyond TABLE scope for browsing. */
+export function canAppendColumnField(
+  scope: string | null | undefined,
+  columnFieldVisible: boolean
+): boolean {
+  if (columnFieldVisible) {
+    return false;
+  }
+  return String(scope || "").toUpperCase() === "TABLE";
+}
+
+export function hasColumnField(
+  _fields: PathFields | null | undefined,
+  columnFieldVisible: boolean
+): boolean {
+  return !!columnFieldVisible;
+}
+
+/** Ensure a Column path field exists (empty when unset). */
+export function appendColumnField(
+  fields: PathFields | null | undefined
+): PathFields {
+  const next = Object.assign(emptyPathFields(), fields || {});
+  if (next.column == null) {
+    next.column = "";
+  }
+  return next;
+}
+
+/** Drop the optional Column field (e.g. when hiding the UI control). */
+export function removeColumnField(
+  fields: PathFields | null | undefined
+): PathFields {
+  const next = Object.assign(emptyPathFields(), fields || {});
+  delete next.column;
+  return next;
 }
 
 export function createPathRow(): PathFields {
@@ -79,12 +136,20 @@ export function normalizeFlags(flags?: HierarchyFlags | null): HierarchyFlags {
 
 function nodeName(node: TypedPathNode): string {
   const name = node && node.name != null ? String(node.name).trim() : "";
-  return name || "*";
+  return name;
+}
+
+function isUnsetPathValue(value: unknown): boolean {
+  if (value == null) {
+    return true;
+  }
+  const s = String(value).trim();
+  return !s || s === "*";
 }
 
 /**
  * Map a DatasourceTree typedPath to path fields by node type (never by index).
- * Absent levels stay "*". For schema-as-db hierarchies only, a schema node also
+ * Absent levels stay empty. For schema-as-db hierarchies only, a schema node also
  * fills Database when Database is still unset.
  */
 export function fieldsFromTypedPath(
@@ -107,11 +172,13 @@ export function fieldsFromTypedPath(
     } else if (type === "schema") {
       fields.schema = name;
       // Schema-as-db trees emit schema with no database node; mirror into Database.
-      if (f.schema_is_same_as_db && fields.database === "*") {
+      if (f.schema_is_same_as_db && isUnsetPathValue(fields.database)) {
         fields.database = name;
       }
     } else if (OBJECT_TYPES[type]) {
       fields.object = name;
+    } else if (COLUMN_TYPES[type]) {
+      fields.column = name;
     }
   }
 
@@ -172,6 +239,7 @@ export function filtersFromFields(
   databaseNameFilter: string;
   schemaNameFilter: string;
   objectNameFilter: string;
+  columnNameFilter: string;
 } {
   const f = normalizeFlags(flags);
   const src = fields || emptyPathFields();
@@ -187,10 +255,11 @@ export function filtersFromFields(
     databaseNameFilter,
     schemaNameFilter,
     objectNameFilter: filterValue(src.object),
+    columnNameFilter: filterValue(src.column),
   };
 }
 
-/** Higher-level edit resets all lower levels to "*". */
+/** Higher-level edit resets all lower levels to empty. */
 export function clearLowerFields(
   fields: PathFields | null | undefined,
   changedLevel: PathLevel
@@ -200,8 +269,16 @@ export function clearLowerFields(
   if (idx < 0) {
     return next;
   }
+  const columnIdx = LEVELS.indexOf("column");
   for (let i = idx + 1; i < LEVELS.length; i++) {
-    next[LEVELS[i]] = "*";
+    const level = LEVELS[i];
+    if (level === "column" && next.column == null) {
+      continue;
+    }
+    next[level] = "";
+  }
+  if (idx < columnIdx && next.column != null) {
+    next.column = "";
   }
   return next;
 }
