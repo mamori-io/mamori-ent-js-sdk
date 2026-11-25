@@ -30,8 +30,13 @@ export type TypedPathNode = {
   system_id?: string | number;
 };
 
+/** VoltDB remote system type id (SYSREMOTESYSTEMTYPES). */
+export const VOLT_SYSTEM_TYPE_ID = 310;
+
+/** Synthetic database/schema name used for VoltDB hierarchy browsing. */
+export const VOLT_DUMMY_NAME = "voltdb";
+
 export type DatasourceChildLoad =
-  | { call: "get_remote_objects_volt" }
   | { call: "get_remote_databases" }
   | { call: "get_remote_schemas"; databaseName: string | null }
   | { call: "get_remote_databases_then_schemas_null" };
@@ -77,6 +82,8 @@ export type BuildChildQueryResult = {
   query: string | null;
   sortNeeded: boolean;
   loadStrategy?: DatasourceChildLoad;
+  /** When set, fillNode applies these rows without running SQL (e.g. VoltDB dummies). */
+  syntheticChildren?: HierarchyChildRow[];
 };
 
 /**
@@ -153,6 +160,19 @@ export function buildChildQuery(node: BuildChildQueryNode): BuildChildQueryResul
       break;
     }
     case "datasource": {
+      if (Number(node.datasource_type) === VOLT_SYSTEM_TYPE_ID) {
+        return {
+          query: null,
+          sortNeeded: false,
+          syntheticChildren: [
+            {
+              type: "database",
+              name: VOLT_DUMMY_NAME,
+              systemid: node.systemId,
+            },
+          ],
+        };
+      }
       loadStrategy = chooseDatasourceChildLoad({
         datasourceType: node.datasource_type,
         schemaIsDb: !!node.schemaIsDb,
@@ -163,6 +183,19 @@ export function buildChildQuery(node: BuildChildQueryNode): BuildChildQueryResul
       break;
     }
     case "database":
+      if (Number(node.datasource_type) === VOLT_SYSTEM_TYPE_ID) {
+        return {
+          query: null,
+          sortNeeded: false,
+          syntheticChildren: [
+            {
+              type: "schema",
+              name: VOLT_DUMMY_NAME,
+              systemid: node.systemId,
+            },
+          ],
+        };
+      }
       query =
         "call get_remote_schemas(" +
         String(node.systemId) +
@@ -247,8 +280,6 @@ export function datasourceChildQuerySql(
   strategy: DatasourceChildLoad
 ): string | null {
   switch (strategy.call) {
-    case "get_remote_objects_volt":
-      return "call get_remote_objects(" + String(systemId) + ", 'database', 'default')";
     case "get_remote_databases":
     case "get_remote_databases_then_schemas_null":
       return "call get_remote_databases(" + String(itemId) + ")";
@@ -382,15 +413,10 @@ export function childFullNameSegment(opts: {
     opts.child.fullname || opts.child.name || ""
   );
   const childType = String(opts.child.type || "").toLowerCase();
-  const typeId = Number(opts.datasourceType);
 
   let segment: string;
   if (opts.schemaIsDb && childType === "schema") {
-    if (typeId === 310) {
-      segment = '"default".' + quoteIdent(name);
-    } else {
-      segment = quoteIdent(name) + "." + quoteIdent(name);
-    }
+    segment = quoteIdent(name) + "." + quoteIdent(name);
   } else {
     segment = quoteIdent(name);
   }
@@ -420,10 +446,7 @@ export function chooseDatasourceChildLoad(opts: {
   canChangeDb: boolean;
   databaseName: string | null;
 }): DatasourceChildLoad {
-  const typeId = Number(opts.datasourceType);
-  if (typeId === 310) {
-    return { call: "get_remote_objects_volt" };
-  }
+  // VoltDB (310) is handled in buildChildQuery via syntheticChildren, not SQL.
   if (opts.schemaIsDb) {
     return { call: "get_remote_schemas", databaseName: null };
   }

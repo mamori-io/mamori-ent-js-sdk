@@ -11,6 +11,8 @@ import {
   resolveEffectiveDatabaseName,
   shouldAutoExpandNode,
   shouldFallbackToSchemasNull,
+  VOLT_DUMMY_NAME,
+  VOLT_SYSTEM_TYPE_ID,
 } from "../../utils/database-hierarchy-tree";
 
 const names = (rows: HierarchyChildRow[]) => rows.map((r) => r.name);
@@ -28,16 +30,7 @@ describe("database-hierarchy-tree helpers", () => {
     expect(resolveDatasourceDatabaseName("", { databasename: null })).toBeNull();
   });
 
-  test("chooseDatasourceChildLoad — Volt / schema-as-db / canChangeDb", () => {
-    expect(
-      chooseDatasourceChildLoad({
-        datasourceType: 310,
-        schemaIsDb: false,
-        canChangeDb: false,
-        databaseName: "x",
-      })
-    ).toEqual({ call: "get_remote_objects_volt" });
-
+  test("chooseDatasourceChildLoad — schema-as-db / canChangeDb", () => {
     expect(
       chooseDatasourceChildLoad({
         schemaIsDb: true,
@@ -349,18 +342,30 @@ describe("database-hierarchy-tree helpers", () => {
       databaseName: "ORCLPDB1",
     });
 
-    const volt = buildChildQuery({
+    const voltDs = buildChildQuery({
       type: "datasource",
       systemId: 3,
       itemId: 3,
-      datasource_type: 310,
-      schemaIsDb: false,
+      datasource_type: VOLT_SYSTEM_TYPE_ID,
+      schemaIsDb: true,
       canChangeDb: false,
       resolvedDatabase: null,
     });
-    expect(volt.query).toBe(
-      "call get_remote_objects(3, 'database', 'default')"
-    );
+    expect(voltDs.query).toBeNull();
+    expect(voltDs.syntheticChildren).toEqual([
+      { type: "database", name: VOLT_DUMMY_NAME, systemid: 3 },
+    ]);
+
+    const voltDb = buildChildQuery({
+      type: "database",
+      systemId: 3,
+      itemId: VOLT_DUMMY_NAME,
+      datasource_type: VOLT_SYSTEM_TYPE_ID,
+    });
+    expect(voltDb.query).toBeNull();
+    expect(voltDb.syntheticChildren).toEqual([
+      { type: "schema", name: VOLT_DUMMY_NAME, systemid: 3 },
+    ]);
   });
 
   test("buildChildQuery database/schema/table/procedure/resultsets SQL", () => {
