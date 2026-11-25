@@ -108,6 +108,19 @@ describe("database-hierarchy-explorer helpers", () => {
       schema: "",
       object: "",
     });
+
+    expect(
+      clampFieldsToLevel(
+        {
+          datasource: "pg",
+          database: "mamori",
+          schema: "dev",
+          object: "users",
+          column: "email",
+        },
+        "object"
+      ).column
+    ).toBeUndefined();
   });
 
   test("searchPlan expands wildcard parents", () => {

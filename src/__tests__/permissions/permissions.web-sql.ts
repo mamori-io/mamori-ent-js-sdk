@@ -1,13 +1,12 @@
-import { MamoriService } from '../../api';
-import { io_https, io_utils } from '../../api';
-import '../../__utility__/jest/error_matcher';
-
-const testbatch = process.env.MAMORI_TEST_BATCH || '';
-const host = process.env.MAMORI_LOCAL_SERVER || process.env.MAMORI_SERVER || '';
-const username = process.env.MAMORI_LOCAL_USERNAME || process.env.MAMORI_USERNAME || '';
-const password = process.env.MAMORI_LOCAL_PASSWORD || process.env.MAMORI_PASSWORD || '';
-
-const INSECURE = new io_https.Agent({ rejectUnauthorized: false });
+import { MamoriService, io_utils } from '../../api';
+import {
+    adminLogin,
+    createGranteeUser,
+    grantRevokeAccessManage,
+    rowField,
+    testbatch,
+    DEFAULT_GRANTEE_PASSWORD,
+} from '../../__utility__/access-manage-test-helper';
 
 const ABSENT = [
     "WEB SQL EDITOR",
@@ -16,16 +15,6 @@ const ABSENT = [
     "ACCESS DATASOURCES",
     "MANAGE DATASOURCES",
 ];
-
-function rowField(row: any, name: string): any {
-    if (!row) {
-        return undefined;
-    }
-    if (row[name] !== undefined) {
-        return row[name];
-    }
-    return row[name.toUpperCase()];
-}
 
 async function permissionTypes(api: MamoriService, grantee: string): Promise<string[]> {
     let rows = await io_utils.noThrow(api.select(
@@ -48,21 +37,11 @@ describe("web sql access and manage permissions", () => {
 
     let api: MamoriService;
     let grantee = "test_websql_perm_" + testbatch;
-    let granteepw = "J{J'vpKsn\/a@C+W6(6A,4_vdQ'}D";
+    let granteepw = DEFAULT_GRANTEE_PASSWORD;
 
     beforeAll(async () => {
-        api = new MamoriService(host, INSECURE);
-        await api.login(username, password);
-        await io_utils.ignoreError(api.delete_user(grantee));
-        await api.create_user({
-            username: grantee,
-            password: granteepw,
-            fullname: grantee,
-            identified_by: "password",
-            email: "test@test.test"
-        }).catch(e => {
-            throw new Error(io_utils.handleAPIException(e));
-        });
+        api = await adminLogin();
+        await createGranteeUser(api, grantee, granteepw);
     });
 
     afterAll(async () => {
@@ -73,24 +52,15 @@ describe("web sql access and manage permissions", () => {
     });
 
     test('quoted and unquoted web sql permissions grant and other quoted names stay role grants', async () => {
-        let bogus = await io_utils.noThrow(api.select("grant 'not a web sql permission' to " + grantee));
-        expect(bogus).not.toSucceed();
-
-        expect(await io_utils.noThrow(api.select("grant 'access web sql' to " + grantee))).toSucceed();
-        await expectGrantDoesNotImply(api, grantee, "ACCESS WEB SQL");
-        expect(await io_utils.noThrow(api.select("revoke 'access web sql' from " + grantee))).toSucceed();
-
-        expect(await io_utils.noThrow(api.select("grant access web sql to " + grantee))).toSucceed();
-        await expectGrantDoesNotImply(api, grantee, "ACCESS WEB SQL");
-        expect(await io_utils.noThrow(api.select("revoke access web sql from " + grantee))).toSucceed();
-
-        expect(await io_utils.noThrow(api.select("grant 'manage web sql' to " + grantee))).toSucceed();
-        await expectGrantDoesNotImply(api, grantee, "MANAGE WEB SQL");
-        expect(await io_utils.noThrow(api.select("revoke 'manage web sql' from " + grantee))).toSucceed();
-
-        expect(await io_utils.noThrow(api.select("grant manage web sql to " + grantee))).toSucceed();
-        await expectGrantDoesNotImply(api, grantee, "MANAGE WEB SQL");
-        await io_utils.noThrow(api.select("revoke manage web sql from " + grantee));
+        await grantRevokeAccessManage(api, "web sql", grantee, {
+            bogusLabel: "not a web sql permission",
+            afterAccessGrant: async () => {
+                await expectGrantDoesNotImply(api, grantee, "ACCESS WEB SQL");
+            },
+            afterManageGrant: async () => {
+                await expectGrantDoesNotImply(api, grantee, "MANAGE WEB SQL");
+            },
+        });
     });
 
 });

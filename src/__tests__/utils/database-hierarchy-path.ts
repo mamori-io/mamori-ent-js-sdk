@@ -1,6 +1,8 @@
 import {
+  appendColumnField,
   applyPasteToActiveRow,
   buildFederatedFullName,
+  canAppendColumnField,
   clearLowerFields,
   clampActiveIndex,
   createPathRow,
@@ -9,6 +11,7 @@ import {
   filtersFromFields,
   filtertypeForDbType,
   flagsFromTypedPath,
+  hasColumnField,
   normalizeFlags,
   quoteHierarchyIdent,
   removePathRow,
@@ -23,6 +26,7 @@ describe("database-hierarchy-path helpers", () => {
       schema: "",
       object: "",
     });
+    expect(emptyPathFields().column).toBeUndefined();
     expect(createPathRow()).toEqual(emptyPathFields());
   });
 
@@ -369,5 +373,61 @@ describe("database-hierarchy-path helpers", () => {
     expect(ref.tableType).toBe("resultset");
     expect(ref.tableName).toBe('"test_mysql"."rs1"');
     expect(ref.columnName).toBe('"col1"');
+  });
+
+  test("canAppendColumnField only when scope reaches object and column not enabled", () => {
+    expect(canAppendColumnField("TABLE", false)).toBe(true);
+    expect(canAppendColumnField("TABLE", true)).toBe(false);
+    expect(canAppendColumnField("SCHEMA", false)).toBe(false);
+    expect(canAppendColumnField("SYSTEM", false)).toBe(false);
+  });
+
+  test("appendColumnField / hasColumnField", () => {
+    const base = emptyPathFields();
+    expect(hasColumnField(base, false)).toBe(false);
+    expect(hasColumnField(base, true)).toBe(true);
+    expect(appendColumnField(base)).toEqual({
+      datasource: "",
+      database: "",
+      schema: "",
+      object: "",
+      column: "",
+    });
+  });
+
+  test("fieldsFromTypedPath maps column nodes", () => {
+    expect(
+      fieldsFromTypedPath(
+        [
+          { name: "pg", type: "datasource" },
+          { name: "mamori", type: "database" },
+          { name: "dev", type: "schema" },
+          { name: "users", type: "table" },
+          { name: "id", type: "column", datatype: "int" },
+        ],
+        { can_switch_db: true }
+      )
+    ).toEqual({
+      datasource: "pg",
+      database: "mamori",
+      schema: "dev",
+      object: "users",
+      column: "id",
+    });
+  });
+
+  test("filtersFromFields includes columnNameFilter", () => {
+    expect(
+      filtersFromFields({
+        datasource: "pg",
+        database: "mamori",
+        schema: "dev",
+        object: "users",
+        column: "id",
+      })
+    ).toMatchObject({
+      objectNameFilter: "users",
+      columnNameFilter: "id",
+    });
   });
 });

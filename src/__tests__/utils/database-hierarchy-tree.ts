@@ -529,6 +529,21 @@ describe("database-hierarchy-tree helpers", () => {
         filters: { ...filters, objectNameFilter: "user" },
       })
     ).toBe(true);
+
+    expect(
+      shouldAutoExpandNode({
+        type: "column",
+        name: "email",
+        filters: { columnNameFilter: "mail" },
+      })
+    ).toBe(true);
+    expect(
+      shouldAutoExpandNode({
+        type: "column",
+        name: "id",
+        filters: { columnNameFilter: "mail" },
+      })
+    ).toBe(false);
   });
 
   test("groupHierarchyRowsByDatabase inserts subheadings under flat datasource schemas", () => {

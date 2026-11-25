@@ -1,41 +1,18 @@
-import { MamoriService } from '../../api';
-import { io_https, io_utils } from '../../api';
-import '../../__utility__/jest/error_matcher';
-
-const testbatch = process.env.MAMORI_TEST_BATCH || '';
-// Jest copies .local_env.json over the process environment, so a local server is selected with MAMORI_LOCAL_*.
-const host = process.env.MAMORI_LOCAL_SERVER || process.env.MAMORI_SERVER || '';
-const username = process.env.MAMORI_LOCAL_USERNAME || process.env.MAMORI_USERNAME || '';
-const password = process.env.MAMORI_LOCAL_PASSWORD || process.env.MAMORI_PASSWORD || '';
-
-const INSECURE = new io_https.Agent({ rejectUnauthorized: false });
+import { MamoriService, io_utils } from '../../api';
+import {
+    adminLogin,
+    createGranteeUser,
+    failureText,
+    grantRevokeAccessManage,
+    loginAs,
+    namesOf,
+    rowField,
+    testbatch,
+    DEFAULT_GRANTEE_PASSWORD,
+} from '../../__utility__/access-manage-test-helper';
 
 function secretNamesOf(rows: any): string[] {
-    const list = Array.isArray(rows) ? rows : [];
-    return list.map((row) => String(row.name || row.NAME || '').toLowerCase());
-}
-
-function rowField(row: any, name: string): any {
-    if (!row) {
-        return undefined;
-    }
-    if (row[name] !== undefined) {
-        return row[name];
-    }
-    return row[name.toUpperCase()];
-}
-
-function failureText(response: any): string {
-    if (!response) {
-        return '';
-    }
-    if (response.response && response.response.data && response.response.data.message) {
-        return String(response.response.data.message);
-    }
-    if (Array.isArray(response.result)) {
-        return String(response.result[0] || '');
-    }
-    return String(response.message || JSON.stringify(response));
+    return namesOf(rows, 'name', 'NAME');
 }
 
 function createSecretSql(name: string, value: string): string {
@@ -66,28 +43,18 @@ describe("secret access and manage permissions", () => {
 
     let api: MamoriService;
     let grantee = "test_secret_perm_" + testbatch;
-    let granteepw = "J{J'vpKsn\/a@C+W6(6A,4_vdQ'}D";
+    let granteepw = DEFAULT_GRANTEE_PASSWORD;
     let fixture = "test_secret_fix_" + testbatch;
     let created = "test_secret_new_" + testbatch;
     let keyName = "test_secret_key_" + testbatch;
     let fixtureId: number | string;
 
     beforeAll(async () => {
-        api = new MamoriService(host, INSECURE);
-        await api.login(username, password);
+        api = await adminLogin();
         await deleteSecretByName(api, fixture);
         await deleteSecretByName(api, created);
         await io_utils.ignoreError(api.select("drop encryption key " + keyName));
-        await io_utils.ignoreError(api.delete_user(grantee));
-        await api.create_user({
-            username: grantee,
-            password: granteepw,
-            fullname: grantee,
-            identified_by: "password",
-            email: "test@test.test"
-        }).catch(e => {
-            throw new Error(io_utils.handleAPIException(e));
-        });
+        await createGranteeUser(api, grantee, granteepw);
         let made = await io_utils.noThrow(api.select(createSecretSql(fixture, "fixture-value")));
         if (!(Array.isArray(made) || (made && (made.error === false || made.errors === false)))) {
             throw new Error("secret fixture create failed: " + JSON.stringify(made));
@@ -108,28 +75,15 @@ describe("secret access and manage permissions", () => {
     });
 
     test('quoted and unquoted secret permissions grant and other quoted names stay role grants', async () => {
-        let bogus = await io_utils.noThrow(api.select("grant 'not a secret permission' to " + grantee));
-        expect(bogus).not.toSucceed();
-
-        expect(await io_utils.noThrow(api.select("grant 'access secrets' to " + grantee))).toSucceed();
-        expect(await io_utils.noThrow(api.select("revoke 'access secrets' from " + grantee))).toSucceed();
-
-        expect(await io_utils.noThrow(api.select("grant access secrets to " + grantee))).toSucceed();
-        expect(await io_utils.noThrow(api.select("revoke access secrets from " + grantee))).toSucceed();
-
-        expect(await io_utils.noThrow(api.select("grant 'manage secrets' to " + grantee))).toSucceed();
-        expect(await io_utils.noThrow(api.select("revoke 'manage secrets' from " + grantee))).toSucceed();
-
-        expect(await io_utils.noThrow(api.select("grant manage secrets to " + grantee))).toSucceed();
-        await io_utils.noThrow(api.select("revoke manage secrets from " + grantee));
+        await grantRevokeAccessManage(api, "secrets", grantee, {
+            bogusLabel: "not a secret permission",
+        });
     });
 
     test('access secrets sees other secrets and cannot create one', async () => {
         expect(await io_utils.noThrow(api.select("grant 'access secrets' to " + grantee))).toSucceed();
 
-        let granteeApi = new MamoriService(host, INSECURE);
-        let login = await io_utils.noThrow(granteeApi.login(grantee, granteepw));
-        expect(login.username).toBe(grantee);
+        let granteeApi = await loginAs(grantee, granteepw);
 
         let rows = await io_utils.noThrow(granteeApi.select("select name from SYS.SECRETS"));
         expect(rows).toSucceed();
@@ -147,8 +101,7 @@ describe("secret access and manage permissions", () => {
     test('manage secrets can create, update, and delete a secret but cannot reveal or grant secret usage', async () => {
         expect(await io_utils.noThrow(api.select("grant 'manage secrets' to " + grantee))).toSucceed();
 
-        let granteeApi = new MamoriService(host, INSECURE);
-        expect((await io_utils.noThrow(granteeApi.login(grantee, granteepw))).username).toBe(grantee);
+        let granteeApi = await loginAs(grantee, granteepw);
 
         expect(await io_utils.noThrow(granteeApi.select(createSecretSql(created, "managed-value")))).toSucceed();
         let createdRows = await secretRows(api, created);

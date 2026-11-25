@@ -1,36 +1,14 @@
-import { MamoriService } from '../../api';
-import { io_https, io_utils } from '../../api';
-import '../../__utility__/jest/error_matcher';
-
-const testbatch = process.env.MAMORI_TEST_BATCH || '';
-const host = process.env.MAMORI_LOCAL_SERVER || process.env.MAMORI_SERVER || '';
-const username = process.env.MAMORI_LOCAL_USERNAME || process.env.MAMORI_USERNAME || '';
-const password = process.env.MAMORI_LOCAL_PASSWORD || process.env.MAMORI_PASSWORD || '';
-
-const INSECURE = new io_https.Agent({ rejectUnauthorized: false });
-
-function failureText(response: any): string {
-    if (!response) {
-        return '';
-    }
-    if (response.response && response.response.data && response.response.data.message) {
-        return String(response.response.data.message);
-    }
-    if (Array.isArray(response.result)) {
-        return String(response.result[0] || '');
-    }
-    return String(response.message || JSON.stringify(response));
-}
-
-function rowField(row: any, name: string): any {
-    if (!row) {
-        return undefined;
-    }
-    if (row[name] !== undefined) {
-        return row[name];
-    }
-    return row[name.toUpperCase()];
-}
+import { MamoriService, io_utils } from '../../api';
+import {
+    adminLogin,
+    createGranteeUser,
+    failureText,
+    grantRevokeAccessManage,
+    loginAs,
+    rowField,
+    testbatch,
+    DEFAULT_GRANTEE_PASSWORD,
+} from '../../__utility__/access-manage-test-helper';
 
 function createProcedureSql(name: string, description: string): string {
     return "create procedure " + name + " options (type 'policy', description '" + description + "') requires 'mamori_admin' as { select 1 }";
@@ -50,26 +28,16 @@ describe("on-demand policy access and manage permissions", () => {
 
     let api: MamoriService;
     let grantee = "test_od_pol_" + testbatch;
-    let granteepw = "J{J'vpKsn\/a@C+W6(6A,4_vdQ'}D";
+    let granteepw = DEFAULT_GRANTEE_PASSWORD;
     let fixture = "test_od_fix_" + testbatch;
     let created = "test_od_new_" + testbatch;
     let masking = "test_od_mask_" + testbatch;
 
     beforeAll(async () => {
-        api = new MamoriService(host, INSECURE);
-        await api.login(username, password);
+        api = await adminLogin();
         await io_utils.ignoreError(api.select(dropProcedureSql(fixture)));
         await io_utils.ignoreError(api.select(dropProcedureSql(created)));
-        await io_utils.ignoreError(api.delete_user(grantee));
-        await api.create_user({
-            username: grantee,
-            password: granteepw,
-            fullname: grantee,
-            identified_by: "password",
-            email: "test@test.test"
-        }).catch(e => {
-            throw new Error(io_utils.handleAPIException(e));
-        });
+        await createGranteeUser(api, grantee, granteepw);
         let made = await io_utils.noThrow(api.select(createProcedureSql(fixture, "fixture")));
         if (!(Array.isArray(made) || (made && (made.error === false || made.errors === false)))) {
             throw new Error("on-demand policy fixture create failed: " + JSON.stringify(made));
@@ -89,28 +57,15 @@ describe("on-demand policy access and manage permissions", () => {
     });
 
     test('quoted and unquoted on-demand policy permissions grant and other quoted names stay role grants', async () => {
-        let bogus = await io_utils.noThrow(api.select("grant 'not an on-demand policy permission' to " + grantee));
-        expect(bogus).not.toSucceed();
-
-        expect(await io_utils.noThrow(api.select("grant 'access on-demand policies' to " + grantee))).toSucceed();
-        expect(await io_utils.noThrow(api.select("revoke 'access on-demand policies' from " + grantee))).toSucceed();
-
-        expect(await io_utils.noThrow(api.select("grant access on-demand policies to " + grantee))).toSucceed();
-        expect(await io_utils.noThrow(api.select("revoke access on-demand policies from " + grantee))).toSucceed();
-
-        expect(await io_utils.noThrow(api.select("grant 'manage on-demand policies' to " + grantee))).toSucceed();
-        expect(await io_utils.noThrow(api.select("revoke 'manage on-demand policies' from " + grantee))).toSucceed();
-
-        expect(await io_utils.noThrow(api.select("grant manage on-demand policies to " + grantee))).toSucceed();
-        await io_utils.noThrow(api.select("revoke manage on-demand policies from " + grantee));
+        await grantRevokeAccessManage(api, "on-demand policies", grantee, {
+            bogusLabel: "not an on-demand policy permission",
+        });
     });
 
     test('access on-demand policies sees procedures and cannot create one', async () => {
         expect(await io_utils.noThrow(api.select("grant 'access on-demand policies' to " + grantee))).toSucceed();
 
-        let granteeApi = new MamoriService(host, INSECURE);
-        let login = await io_utils.noThrow(granteeApi.login(grantee, granteepw));
-        expect(login.username).toBe(grantee);
+        let granteeApi = await loginAs(grantee, granteepw);
 
         let rows = await io_utils.noThrow(granteeApi.select("select name from SYS.PROCEDURES"));
         expect(rows).toSucceed();
@@ -129,8 +84,7 @@ describe("on-demand policy access and manage permissions", () => {
     test('manage on-demand policies can change procedures but cannot create a data policy or execute one', async () => {
         expect(await io_utils.noThrow(api.select("grant 'manage on-demand policies' to " + grantee))).toSucceed();
 
-        let granteeApi = new MamoriService(host, INSECURE);
-        expect((await io_utils.noThrow(granteeApi.login(grantee, granteepw))).username).toBe(grantee);
+        let granteeApi = await loginAs(grantee, granteepw);
 
         expect(await io_utils.noThrow(granteeApi.select(createProcedureSql(created, "created")))).toSucceed();
         let createdRows = await procedureRows(api, created);
