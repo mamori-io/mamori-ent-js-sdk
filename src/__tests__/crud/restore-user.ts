@@ -38,6 +38,7 @@ import {
   MAMORI_CREATE_PASSWORD,
   MAMORI_LOGIN_PASSWORD,
   otpForLogin,
+  plantLeftoverScopedMfa,
   restoreDroppedUser,
   snapshotMfa,
   sqlIdent,
@@ -203,15 +204,14 @@ describe("restore user drop/restore", () => {
 
       await dropSubject(api, name, userKind, directoryProvider);
       const dropped = await assertUserGone(api, name, userKind);
-      // Do not portal-login a dropped user before RESTORE_USER: a login
-      // attempt can recreate password_hashes / auth-provider rows and make
-      // restore hit unique constraints. Catalogs (SYS.USERS / DROPPED_USERS /
-      // USER_ROLES / USER_PERMISSIONS) are the drop check.
+      // Recreate username-keyed MFA rows after drop (the 23505 case). Restore
+      // must replace leftovers, not assume the live table is empty.
 
       const stillDropped = await findDroppedUser(api, name, userKind);
       expect(stillDropped).toBeTruthy();
       expect(stillDropped!.userId).toBe(dropped.userId);
 
+      await plantLeftoverScopedMfa(api, name);
       await restoreDroppedUser(api, userKind, dropped.userId);
 
       const afterRestore = await findDroppedUserById(api, userKind, dropped.userId);

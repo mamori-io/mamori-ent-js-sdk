@@ -27,11 +27,38 @@ export interface PresidioConfig {
   [key: string]: any;
 }
 
+export interface OpenBaoConfig {
+  address?: string;
+  tls_skip_verify?: boolean;
+  mount?: string;
+  secret_prefix?: string;
+  role?: string;
+  seal_managed_by_mamori?: boolean;
+  /** Inbound only on create/update — stored as SYS.SECRETS, not kept in config */
+  unseal_keys?: string | string[];
+  seal_token?: string;
+  secrets?: {
+    unseal_keys?: string;
+    seal_token?: string;
+    approle?: string;
+  };
+  [key: string]: any;
+}
+
 export interface PresidioTestResult {
   analyzer_health?: string;
   anonymizer_health?: string;
   languages: string[];
   entities: string[];
+}
+
+export interface OpenBaoTestResult {
+  http_status?: number;
+  initialized?: boolean;
+  sealed?: boolean;
+  address?: string;
+  approle?: string;
+  has_approle?: boolean;
 }
 
 function firstRow(result: any): any {
@@ -151,7 +178,7 @@ export class Integration implements ISerializable {
   integration_type: IntegrationType;
   product: IntegrationProduct;
   enabled: boolean;
-  config: PresidioConfig;
+  config: PresidioConfig | OpenBaoConfig;
   created_by?: string;
   created_at?: string;
   updated_at?: string;
@@ -262,7 +289,7 @@ export class Integration implements ISerializable {
     return this;
   }
 
-  withConfig(config: PresidioConfig): Integration {
+  withConfig(config: PresidioConfig | OpenBaoConfig): Integration {
     this.config = config || {};
     return this;
   }
@@ -274,6 +301,24 @@ export class Integration implements ISerializable {
       analyzer_url: analyzerUrl,
       anonymizer_url: anonymizerUrl,
     });
+    return this;
+  }
+
+  withOpenBao(address: string, unsealKeys: string | string[], sealToken: string, opts?: Partial<OpenBaoConfig>): Integration {
+    this.integration_type = 'SECRET_VAULT';
+    this.product = 'OPENBAO';
+    this.config = Object.assign(
+      {
+        address,
+        unseal_keys: unsealKeys,
+        seal_token: sealToken,
+        tls_skip_verify: true,
+        mount: 'secret',
+        secret_prefix: 'mamori',
+        seal_managed_by_mamori: true,
+      },
+      opts || {},
+    );
     return this;
   }
 
@@ -329,5 +374,49 @@ export class Integration implements ISerializable {
       languages: parseJsonList(row ? col(row, 'languages') : []),
       entities: parseJsonList(row ? col(row, 'entities') : []),
     };
+  }
+
+  public async testOpenBao(api: MamoriService): Promise<OpenBaoTestResult> {
+    if (this.id == null) {
+      throw new Error('Integration id is required for TEST_OPENBAO');
+    }
+    const result = await api.call('TEST_OPENBAO', this.id);
+    const row = firstRow(result);
+    return {
+      http_status: row ? Number(col(row, 'http_status') ?? 0) : 0,
+      initialized: isEnabledValue(row ? col(row, 'initialized') : 0),
+      sealed: isEnabledValue(row ? col(row, 'sealed') : 0),
+      address: row ? String(col(row, 'address') ?? '') : '',
+      approle: row ? String(col(row, 'approle') ?? '') : '',
+      has_approle: isEnabledValue(row ? col(row, 'has_approle') : 0),
+    };
+  }
+
+  public async openBaoStatus(api: MamoriService): Promise<any> {
+    if (this.id == null) {
+      throw new Error('Integration id is required for OPENBAO_STATUS');
+    }
+    return api.call('OPENBAO_STATUS', this.id);
+  }
+
+  public async unsealOpenBao(api: MamoriService): Promise<any> {
+    if (this.id == null) {
+      throw new Error('Integration id is required for UNSEAL_OPENBAO');
+    }
+    return api.call('UNSEAL_OPENBAO', this.id);
+  }
+
+  public async sealOpenBao(api: MamoriService): Promise<any> {
+    if (this.id == null) {
+      throw new Error('Integration id is required for SEAL_OPENBAO');
+    }
+    return api.call('SEAL_OPENBAO', this.id);
+  }
+
+  public async createOpenBaoApprole(api: MamoriService): Promise<any> {
+    if (this.id == null) {
+      throw new Error('Integration id is required for CREATE_OPENBAO_APPROLE');
+    }
+    return api.call('CREATE_OPENBAO_APPROLE', this.id);
   }
 }

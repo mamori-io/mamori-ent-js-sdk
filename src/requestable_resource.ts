@@ -16,6 +16,7 @@ export enum REQUEST_RESOURCE_TYPE {
     HTTP_RESOURCE = "HTTP RESOURCE",
     REMOTE_DESKTOP = "REMOTE DESKTOP",
     SECRET = "SECRET",
+    SECRET_VAULT = "SECRET VAULT",
     IP_RESOURCE = "IP RESOURCE",
     SSH_LOGIN = "SSH LOGIN",
     ENCRYPTION_KEY = "ENCRYPTION KEY",
@@ -210,6 +211,8 @@ export class RequestableResource implements ISerializable {
             case REQUEST_RESOURCE_TYPE.SECRET:
                 return "REVEAL SECRET";
                 break;
+            case REQUEST_RESOURCE_TYPE.SECRET_VAULT:
+                return "MANAGE VAULT";
             case REQUEST_RESOURCE_TYPE.IP_RESOURCE:
                 return "IP USAGE";
                 break;

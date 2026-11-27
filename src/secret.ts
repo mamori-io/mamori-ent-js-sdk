@@ -128,6 +128,12 @@ export class Secret implements ISerializable {
     expires_at?: Date;
     alert_at?: Date;
     expiry_alert?: string;
+    /** 0 = Mamori (local); > 0 = SYS.SECRET_VAULTS / SYS.INTEGRATIONS id */
+    vault_id?: number;
+    /** Read-only from SYS.SECRETS join (e.g. Mamori, OpenBao integration name) */
+    vault_name?: string;
+    vault_path?: string;
+    vault_key?: string;
 
     /**
          * Initialize the object from JSON.
@@ -175,19 +181,37 @@ export class Secret implements ISerializable {
         this.secret = '';
 	this.encoding = 'text';
 	this.expiry_alert = '';
+        this.vault_id = 0;
+        this.vault_name = '';
+        this.vault_path = '';
+        this.vault_key = '';
     }
 
 
     toParams(): any {
         let res: any = {};
         for (let prop in this) {
-	    if(prop == "id" || prop == "value" || prop == "type") {
-		// do nothing
+	    if(prop == "id" || prop == "value" || prop == "type" || prop == "vault_name") {
+		// do nothing — vault_name is read-only from the catalog join
 	    } else {
 		res[prop] = this[prop];
 	    }
         }
 
+        const vaultId = Number(this.vault_id) || 0;
+        if (vaultId > 0) {
+            // External vault ref: value comes from the vault; still SECRET kind only
+            res.type = SECRET_TYPE.SECRET;
+            res.vault_id = vaultId;
+            res.vault_path = this.vault_path || '';
+            res.vault_key = this.vault_key || '';
+            if (res.secret === undefined || res.secret === null) {
+                res.secret = '';
+            }
+            return res;
+        }
+
+        res.vault_id = 0;
 	if(typeof this.secret === "string") {
 	    res.secret = this.secret;
 	    res.type = SECRET_TYPE.SECRET;
@@ -336,5 +360,21 @@ export class Secret implements ISerializable {
         return this;
     }
 
+    /** Reference an external vault (SYS.SECRET_VAULTS id > 0). Path is required for create/update. */
+    public withVault(vaultId: number, path: string, key?: string): Secret {
+        this.vault_id = vaultId;
+        this.vault_path = path;
+        this.vault_key = key || '';
+        this.type = SECRET_TYPE.SECRET;
+        return this;
+    }
+
+    /** Store the value in the built-in Mamori vault (vault_id = 0). */
+    public withMamoriVault(): Secret {
+        this.vault_id = 0;
+        this.vault_path = '';
+        this.vault_key = '';
+        return this;
+    }
 
 }

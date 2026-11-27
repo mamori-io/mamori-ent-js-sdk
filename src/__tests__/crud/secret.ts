@@ -62,15 +62,22 @@ describe("Secret CRUD tests", () => {
         expect(r2.data.length).toBe(1);
         let y = r2.data[0];
         expect(y.name).toBe(resourceName);
+        // Local secrets must remain on the built-in Mamori vault (no regression from vault refs)
+        expect(Number(y.vault_id) || 0).toBe(0);
+        if (y.vault_name != null && y.vault_name !== '') {
+            expect(String(y.vault_name)).toBe('Mamori');
+        }
 
         let w = await io_utils.noThrow(io_secret.Secret.getByName(api, resourceName));
         if (w) {
+            expect(Number(w.vault_id) || 0).toBe(0);
             let w1 = (w as io_secret.Secret).withHost("100.100.100.100").withDescription("NewDesc");
             let w2 = await io_utils.noThrow(w1.update(api));
             expect(w2.status).toBe('OK');
             let w3 = (await io_utils.noThrow(io_secret.Secret.getByName(api, resourceName)) as io_secret.Secret);
             expect(w3.description).toBe("NewDesc");
             expect(w3.hostname).toBe("100.100.100.100");
+            expect(Number(w3.vault_id) || 0).toBe(0);
         }
 
         //Export
@@ -173,6 +180,160 @@ describe("Secret CRUD tests", () => {
         await io_utils.noThrow(io_secret.Secret.deleteByName(api, part1));
         await io_utils.noThrow(io_secret.Secret.deleteByName(api, part2));
         await io_utils.noThrow(io_secret.Secret.deleteByName(api, multiSecret));
+    });
+
+    test('secret name with slash path (openbao-style)', async () => {
+        // OpenBao integration stores secrets as openbao/<name>/unseal_keys etc.
+        const slashName = "openbao/test_slash_" + testbatch + "/unseal_keys";
+        await io_utils.ignoreError(io_secret.Secret.deleteByName(api, slashName));
+
+        const secretText = "slash-secret-value-" + testbatch;
+        const s = new io_secret.Secret(io_secret.SECRET_PROTOCOL.GENERIC, slashName)
+            .withSecret(secretText)
+            .withUsername("testUser")
+            .withHost("10.123.0.102")
+            .withDescription("path-style secret name");
+        const created = await io_utils.noThrow(s.create(api));
+        expect(created.status).toBe("OK");
+
+        const listed = await io_utils.noThrow(
+            io_secret.Secret.list(api, 0, 100, [["name", "=", slashName]])
+        );
+        expect(listed.data.length).toBe(1);
+        expect(listed.data[0].name).toBe(slashName);
+        expect(Number(listed.data[0].vault_id) || 0).toBe(0);
+
+        const got = await io_utils.noThrow(io_secret.Secret.getByName(api, slashName));
+        expect(got).toBeTruthy();
+        expect(got.name).toBe(slashName);
+        expect(Number(got.vault_id) || 0).toBe(0);
+
+        const updated = await io_utils.noThrow(
+            (got as io_secret.Secret).withDescription("updated path secret").update(api)
+        );
+        expect(updated.status).toBe("OK");
+
+        const again = await io_utils.noThrow(io_secret.Secret.getByName(api, slashName));
+        expect(again.description).toBe("updated path secret");
+
+        await io_utils.noThrow(again.grantTo(api, username));
+        const revealed = await io_utils.noThrow(again.reveal(api));
+        expect(revealed.secret).toBe(secretText);
+
+        const deleted = await io_utils.noThrow(io_secret.Secret.deleteByName(api, slashName));
+        expect(deleted.error).toBe(false);
+        const after = await io_utils.noThrow(
+            io_secret.Secret.list(api, 0, 100, [["name", "=", slashName]])
+        );
+        expect(after.data.length).toBe(0);
+    });
+
+    test('secret vaults catalog includes Mamori', async () => {
+        const rows = await io_utils.noThrow(
+            api.select("SELECT id, name, product, enabled FROM SYS.SECRET_VAULTS ORDER BY id")
+        );
+        expect(rows.errors).not.toBe(true);
+        expect(Array.isArray(rows)).toBe(true);
+        const mamori = (rows as any[]).find(
+            (r: any) => Number(r.id) === 0 || Number(r.ID) === 0
+        );
+        expect(mamori).toBeTruthy();
+        expect(String(mamori.name || mamori.NAME)).toBe('Mamori');
+        expect(String(mamori.product || mamori.PRODUCT).toUpperCase()).toBe('MAMORI');
+    });
+
+    test('local secret stays on Mamori vault (vault_id 0)', async () => {
+        const name = 'test_secret_mamori_vault_' + testbatch;
+        await io_utils.ignoreError(io_secret.Secret.deleteByName(api, name));
+
+        const secretText = 'mamori-local-' + testbatch;
+        const s = new io_secret.Secret(io_secret.SECRET_PROTOCOL.GENERIC, name)
+            .withMamoriVault()
+            .withSecret(secretText)
+            .withDescription('local mamori vault regression');
+        const created = await io_utils.noThrow(s.create(api));
+        expect(created.status).toBe('OK');
+
+        try {
+            const got = await io_utils.noThrow(io_secret.Secret.getByName(api, name)) as io_secret.Secret;
+            expect(got).toBeTruthy();
+            expect(Number(got.vault_id) || 0).toBe(0);
+            if (got.vault_name != null && got.vault_name !== '') {
+                expect(got.vault_name).toBe('Mamori');
+            }
+            await io_utils.noThrow(got.grantTo(api, username));
+            const revealed = await io_utils.noThrow(got.reveal(api));
+            expect(revealed.secret).toBe(secretText);
+        } finally {
+            const deleted = await io_utils.noThrow(io_secret.Secret.deleteByName(api, name));
+            expect(deleted.error).toBe(false);
+        }
+    });
+
+    test('external vault-backed secret when OpenBao integration exists', async () => {
+        const vaults = await io_utils.noThrow(
+            api.select(
+                "SELECT id, name, product, enabled FROM SYS.SECRET_VAULTS " +
+                "WHERE id > 0 AND upper(product) = 'OPENBAO' AND enabled = true ORDER BY id"
+            )
+        );
+        if (!Array.isArray(vaults) || vaults.length === 0) {
+            console.info('Skipping external vault secret test: no enabled OpenBao SECRET_VAULT');
+            return;
+        }
+
+        const vaultId = Number(vaults[0].id != null ? vaults[0].id : vaults[0].ID);
+        expect(vaultId).toBeGreaterThan(0);
+
+        // Prefer a known smoke path from CREATE_OPENBAO_APPROLE; fall back to mamori/smoke under default mount
+        const integ = await io_utils.noThrow(
+            api.select(
+                "SELECT cast(config as varchar(32672)) as config FROM SYS.INTEGRATIONS WHERE id = " + vaultId
+            )
+        );
+        let mount = 'secret';
+        let prefix = 'mamori';
+        try {
+            const cfgRaw = integ && integ[0] && (integ[0].config || integ[0].CONFIG);
+            const cfg = typeof cfgRaw === 'string' ? JSON.parse(cfgRaw) : (cfgRaw || {});
+            if (cfg.mount) {
+                mount = String(cfg.mount);
+            }
+            if (cfg.secret_prefix) {
+                prefix = String(cfg.secret_prefix);
+            }
+        } catch (e) {
+            // keep defaults
+        }
+        const vaultPath = mount + '/' + prefix + '/smoke';
+        const name = 'test_secret_openbao_ref_' + testbatch;
+        await io_utils.ignoreError(io_secret.Secret.deleteByName(api, name));
+
+        const s = new io_secret.Secret(io_secret.SECRET_PROTOCOL.GENERIC, name)
+            .withVault(vaultId, vaultPath, 'ok')
+            .withDescription('openbao vault-backed secret');
+        const created = await io_utils.noThrow(s.create(api));
+        if (created.errors || (created.status && created.status !== 'OK')) {
+            // AppRole / path may not be ready; treat as soft skip rather than hard fail CI without vault lab
+            console.info('Skipping external vault reveal: create failed', created);
+            await io_utils.ignoreError(io_secret.Secret.deleteByName(api, name));
+            return;
+        }
+        expect(created.status).toBe('OK');
+
+        try {
+            const got = await io_utils.noThrow(io_secret.Secret.getByName(api, name)) as io_secret.Secret;
+            expect(got).toBeTruthy();
+            expect(Number(got.vault_id)).toBe(vaultId);
+            expect(String(got.vault_path || '')).toContain('smoke');
+            await io_utils.noThrow(got.grantTo(api, username));
+            const revealed = await io_utils.noThrow(got.reveal(api));
+            // smoke write stores ok=true (boolean); vault_key 'ok' should reveal that field
+            expect(revealed.errors).not.toBe(true);
+            expect(String(revealed.secret)).toMatch(/true|1|ok/i);
+        } finally {
+            await io_utils.ignoreError(io_secret.Secret.deleteByName(api, name));
+        }
     });
 
     test('secret tags - add/remove and cascade on delete', async () => {

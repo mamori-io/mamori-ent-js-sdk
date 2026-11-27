@@ -612,6 +612,22 @@ export function assertMfaAssigned(snapshot: MfaSnapshotRow[], mfa: RestoreMfaTyp
   }
 }
 
+/**
+ * After DROP, username-keyed auth rows can be recreated (login, scoped MFA,
+ * username reuse). RESTORE_USER must replace those leftovers, not 23505.
+ */
+export async function plantLeftoverScopedMfa(
+  api: MamoriService,
+  username: string,
+): Promise<void> {
+  const result = await noThrow(
+    new User(username).setScopedMFA(api, MFA_PROVIDER.PUSHTOTP, MFA_SCOPES, {
+      SECRET: KNOWN_TOTP_SECRET,
+    }),
+  );
+  assertCallOk("plant leftover scoped MFA after drop", result);
+}
+
 export async function restoreDroppedUser(
   api: MamoriService,
   userKind: RestoreUserKind,
