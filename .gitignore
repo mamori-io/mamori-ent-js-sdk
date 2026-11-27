@@ -17,3 +17,7 @@ stop
 *_env.sh
 .google.env
 *.google.env
+.env
+.yarnrc.yml
+install-state.gz
+.gitignore
