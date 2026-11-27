@@ -191,82 +191,11 @@ export async function addDirectoryUserAsserted(
   const dirUser = new DirectoryUser(providerName, username);
   await ignoreError(dirUser.delete(api));
   const createResult = await noThrow(dirUser.create(api));
-  // #region agent log
-  {
-    const isArr = Array.isArray(createResult);
-    const errFlag =
-      createResult &&
-      typeof createResult === "object" &&
-      ((createResult as any).errors === true ||
-        (createResult as any).error === true);
-    fetch("http://localhost:7834/ingest/d9613878-9a76-46e3-9c79-0350bdc432a9", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Debug-Session-Id": "755db8",
-      },
-      body: JSON.stringify({
-        sessionId: "755db8",
-        runId: "dir-user-probe",
-        hypothesisId: "A-create-response",
-        location: "oauth-directory-provider-harness.ts:addDirectoryUserAsserted",
-        message: "directory user create response",
-        data: {
-          providerName,
-          usernameLen: (username || "").length,
-          usernameHasAt: (username || "").includes("@"),
-          usernameDomain: (username || "").includes("@")
-            ? (username || "").split("@")[1]
-            : "",
-          isArray: isArr,
-          arrayLen: isArr ? (createResult as any[]).length : -1,
-          looksLikeError: !!errFlag,
-          responseType:
-            createResult === null || createResult === undefined
-              ? String(createResult)
-              : typeof createResult,
-          keys:
-            createResult &&
-            typeof createResult === "object" &&
-            !Array.isArray(createResult)
-              ? Object.keys(createResult as object).slice(0, 12)
-              : [],
-          preview: JSON.stringify(createResult).slice(0, 240),
-        },
-        timestamp: Date.now(),
-      }),
-    }).catch(() => {});
-  }
-  // #endregion
   assertOperationOk(
     "directory user create(" + username + ")",
     createResult,
   );
   const rows = await directoryUserRows(api, username);
-  // #region agent log
-  fetch("http://localhost:7834/ingest/d9613878-9a76-46e3-9c79-0350bdc432a9", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Debug-Session-Id": "755db8",
-    },
-    body: JSON.stringify({
-      sessionId: "755db8",
-      runId: "dir-user-probe",
-      hypothesisId: "B-local-row",
-      location:
-        "oauth-directory-provider-harness.ts:addDirectoryUserAsserted:rows",
-      message: "SYS.DIRECTORY_USERS row count after create",
-      data: {
-        usernameDomain: (username || "").includes("@")
-          ? (username || "").split("@")[1]
-          : "",
-        rowCount: rows.length,
-      },
-      timestamp: Date.now(),
-    }),
-  }).catch(() => {});
-  // #endregion
   if (rows.length === 0) {
     throw new Error(
       "directory user create: no SYS.DIRECTORY_USERS row for " + username,
@@ -403,36 +332,6 @@ export async function enrollDirectoryMfaIfNeeded(
   const r = await noThrow(
     api.call("ENROLL_DIRECTORY_MFA_IF_NEEDED", username, directoryProviderName),
   );
-  // #region agent log
-  {
-    const pushCount = await countPushTotpRows(api, username).catch(() => -1);
-    fetch("http://localhost:7834/ingest/d9613878-9a76-46e3-9c79-0350bdc432a9", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Debug-Session-Id": "755db8",
-      },
-      body: JSON.stringify({
-        sessionId: "755db8",
-        runId: "dir-user-probe",
-        hypothesisId: "C-enroll-mfa-only",
-        location: "oauth-directory-provider-harness.ts:enrollDirectoryMfaIfNeeded",
-        message: "enroll result and pushtotp count",
-        data: {
-          directoryProviderName,
-          usernameDomain: (username || "").includes("@")
-            ? (username || "").split("@")[1]
-            : "",
-          isApiError: isApiError(r),
-          isArray: Array.isArray(r),
-          preview: JSON.stringify(r).slice(0, 240),
-          pushTotpCountAfter: pushCount,
-        },
-        timestamp: Date.now(),
-      }),
-    }).catch(() => {});
-  }
-  // #endregion
   if (isApiError(r)) {
     throw new Error(
       "ENROLL_DIRECTORY_MFA_IF_NEEDED failed: " + JSON.stringify(r),

@@ -57,34 +57,6 @@ gated(
     }
 
     beforeAll(async () => {
-      // #region agent log
-      fetch("http://localhost:7834/ingest/d9613878-9a76-46e3-9c79-0350bdc432a9", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Debug-Session-Id": "755db8",
-        },
-        body: JSON.stringify({
-          sessionId: "755db8",
-          runId: "dir-user-probe",
-          hypothesisId: "E-env-user",
-          location: "api.google-directory-mfa.ts:beforeAll",
-          message: "resolved google directory subject",
-          data: {
-            envGoogleUserSet: !!(process.env.MAMORI_GOOGLE_USER || "").trim(),
-            googleUserLen: (googleUser || "").length,
-            googleUserDomain: (googleUser || "").includes("@")
-              ? (googleUser || "").split("@")[1]
-              : "",
-            googleUserLooksDummy: /dummy|fake|nosuch|doesnotexist/i.test(
-              googleUser || "",
-            ),
-            providerName,
-          },
-          timestamp: Date.now(),
-        }),
-      }).catch(() => {});
-      // #endregion
       api = new MamoriService(host, INSECURE_HTTPS);
       await api.login(username, password);
 
