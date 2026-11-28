@@ -6,6 +6,13 @@
  *   count pushtotp rows in SYS.USER_AUTHENTICATION_PROVIDERS → drop user.
  * Expect count > 0 when replace is true, else 0. Restore provider at end.
  *
+ * MAMORI_AZURE_USER is the Graph search key (UPN or mail). Hub stores the user
+ * under AZURE_AD_DIRECTORY_USER_IDENTIFIER (default email); local asserts use
+ * the create result shortname (canonical Mamori username).
+ *
+ * Create uses CALL ADD_DIRECTORY_USER via api.select so result rows are returned
+ * (POST /v1/directory_users must use Query.select for the same reason).
+ *
  * Env: MAMORI_SERVER, MAMORI_USERNAME, MAMORI_PASSWORD
  * Optional: MAMORI_AZURE_USER, MAMORI_AZURE_PROVIDER
  */
@@ -15,9 +22,11 @@ import { noThrow, ignoreError } from "../../utils";
 import {
   INSECURE_HTTPS,
   assertOperationOk,
+  col,
   directoryUserRows,
   findAzureDirectoryProvider,
   isApiError,
+  rowsOf,
 } from "../../__utility__/auth-test-harness";
 import { selectQuery, sleep } from "../../__utility__/test-helper";
 import "../../__utility__/jest/error_matcher";
@@ -31,6 +40,7 @@ const azureUser =
   process.env.MAMORI_AZURE_USER || "testuser@omarmamori.onmicrosoft.com";
 
 const PROVIDER_RELOAD_MS = 5000;
+const DEFAULT_DIR_USER_ID = "email";
 
 type ProviderSnapshot = {
   replace_device_token_workflow: string;
@@ -49,6 +59,9 @@ gated(
     let api: MamoriService;
     let azureName = "";
     let azureType = "azure";
+    /** Canonical Mamori username from last successful create (shortname). */
+    let mamoriUser = "";
+    let directoryUserIdentifier = DEFAULT_DIR_USER_ID;
     let original: ProviderSnapshot = {
       replace_device_token_workflow: "false",
       mfa_provider: "",
@@ -61,6 +74,10 @@ gated(
         return fallback;
       }
       return String(props[key]);
+    }
+
+    function subjectUser(): string {
+      return mamoriUser || azureUser;
     }
 
     async function updateAzureOptions(opts: {
@@ -104,25 +121,117 @@ gated(
       );
     }
 
+    /**
+     * Resolve Hub canonical username (shortname) via DIRECTORY_SEARCH.
+     * Differs from MAMORI_AZURE_USER when AZURE_AD_DIRECTORY_USER_IDENTIFIER is email
+     * and Azure mail ≠ UPN.
+     */
+    async function resolveCanonicalUsername(): Promise<string> {
+      const escapedProvider = azureName.replace(/'/g, "''");
+      const escapedSearch = azureUser.replace(/'/g, "''");
+      const found = await noThrow(
+        api.select(
+          "CALL DIRECTORY_SEARCH('" +
+            escapedProvider +
+            "', '" +
+            escapedSearch +
+            "')",
+        ),
+      );
+      if (isApiError(found)) {
+        return "";
+      }
+      const rows = rowsOf(found);
+      if (rows.length === 0) {
+        return "";
+      }
+      return String(col(rows[0], "shortname") || "").trim();
+    }
+
+    async function deleteDirectoryUserByCall(name: string): Promise<void> {
+      const escaped = name.replace(/'/g, "''");
+      await ignoreError(
+        api.select("CALL DELETE_DIRECTORY_USER('', '" + escaped + "')"),
+      );
+    }
+
     async function dropDirectoryUser(): Promise<void> {
-      const dirUser = new DirectoryUser(azureName, azureUser);
-      await ignoreError(dirUser.delete(api));
+      const canonical = await resolveCanonicalUsername();
+      const names = Array.from(
+        new Set(
+          [azureUser, mamoriUser, canonical].filter(
+            (n) => !!n && n.trim() !== "",
+          ),
+        ),
+      );
+      for (const name of names) {
+        await ignoreError(new DirectoryUser(azureName, name).delete(api));
+        await deleteDirectoryUserByCall(name);
+      }
+      mamoriUser = "";
+    }
+
+    function alreadyExistsUsername(createResult: unknown): string {
+      const msg =
+        createResult && typeof createResult === "object"
+          ? String(
+              (createResult as any).response?.data?.message ||
+                (createResult as any).message ||
+                "",
+            )
+          : "";
+      const m = msg.match(/Directory user\s+(.+?)\s+already exists/i);
+      return m && m[1] ? m[1].trim() : "";
+    }
+
+    /** Create via CALL+select so Hub result rows (shortname) are returned. */
+    async function createDirectoryUserOnce(): Promise<unknown> {
+      const escapedProvider = azureName.replace(/'/g, "''");
+      const escapedUser = azureUser.replace(/'/g, "''");
+      return noThrow(
+        api.select(
+          "CALL ADD_DIRECTORY_USER('" +
+            escapedProvider +
+            "', '" +
+            escapedUser +
+            "')",
+        ),
+      );
     }
 
     async function addDirectoryUser(): Promise<void> {
-      const dirUser = new DirectoryUser(azureName, azureUser);
-      await ignoreError(dirUser.delete(api));
-      assertOperationOk(
-        "directory user create",
-        await noThrow(dirUser.create(api)),
-      );
-      const rows = await directoryUserRows(api, azureUser);
+      await dropDirectoryUser();
+      let createResult = await createDirectoryUserOnce();
+      const existsAs = alreadyExistsUsername(createResult);
+      if (existsAs) {
+        await ignoreError(new DirectoryUser(azureName, existsAs).delete(api));
+        await deleteDirectoryUserByCall(existsAs);
+        createResult = await createDirectoryUserOnce();
+      }
+      if (isApiError(createResult)) {
+        throw new Error(
+          "directory user create failed: " + JSON.stringify(createResult),
+        );
+      }
+      assertOperationOk("directory user create", createResult);
+      const created = rowsOf(createResult);
+      expect(created.length).toBeGreaterThan(0);
+      const row = created[0];
+      const shortname = String(col(row, "shortname") || "").trim();
+      const email = String(col(row, "email") || "").trim();
+      expect(shortname.length).toBeGreaterThan(0);
+      if (directoryUserIdentifier.toLowerCase() === "email" && email) {
+        expect(shortname.toLowerCase()).toBe(email.toLowerCase());
+      }
+      mamoriUser = shortname;
+      const rows = await directoryUserRows(api, mamoriUser);
       expect(rows.length).toBeGreaterThan(0);
     }
 
     async function enrollDirectoryMfaIfNeeded(): Promise<void> {
+      const subject = subjectUser();
       const r = await noThrow(
-        api.call("ENROLL_DIRECTORY_MFA_IF_NEEDED", azureUser, azureName),
+        api.call("ENROLL_DIRECTORY_MFA_IF_NEEDED", subject, azureName),
       );
       if (isApiError(r)) {
         throw new Error(
@@ -131,9 +240,8 @@ gated(
       }
     }
 
-    /** Count pushtotp rows for the subject in SYS.USER_AUTHENTICATION_PROVIDERS. */
     async function countPushTotpRows(): Promise<number> {
-      const escaped = azureUser.replace(/'/g, "''");
+      const escaped = subjectUser().replace(/'/g, "''");
       const rows = await selectQuery(
         api,
         "SELECT * FROM SYS.USER_AUTHENTICATION_PROVIDERS" +
@@ -159,6 +267,11 @@ gated(
       azureName = azure.name;
       azureType = azure.type;
       const props = azure.properties || {};
+      directoryUserIdentifier = optString(
+        props,
+        "AZURE_AD_DIRECTORY_USER_IDENTIFIER",
+        DEFAULT_DIR_USER_ID,
+      );
       original = {
         replace_device_token_workflow: optString(
           props,
@@ -180,15 +293,12 @@ gated(
     test(
       "replace true then false: pushtotp row count follows replace_device_token_workflow",
       async () => {
-        // Same MFA options for both branches (mirrors UI leaving MFA dropdown set).
-        // Only replace_device_token_workflow toggles — that alone must control enroll.
         const mfaOpts = {
           mfa_provider: MFA_PROVIDER.PUSHTOTP,
           portal_local_auth_mfa: MFA_PROVIDER.PUSHTOTP,
           resource_access_mfa: MFA_PROVIDER.PUSHTOTP,
         };
 
-        // replace ON → enroll → pushtotp count > 0
         await updateAzureOptions({
           replace_device_token_workflow: "true",
           ...mfaOpts,
@@ -200,7 +310,6 @@ gated(
 
         await dropDirectoryUser();
 
-        // replace OFF only (MFA options still set, as in UI) → must be 0
         await updateAzureOptions({
           replace_device_token_workflow: "false",
           ...mfaOpts,
