@@ -2,7 +2,7 @@
  * Directory user CRUD (ch10588: create does not assign MFA).
  *
  * Pattern: admin session only for directory lifecycle + SYS.USER_AUTHENTICATION_PROVIDERS.
- * Subject login is out of scope here (see api.replace-device-token / api.mfa-apply).
+ * Subject login is out of scope here (see crud/provider-azure / api.mfa-apply).
  *
  * Env: MAMORI_LDAP_PROVIDER, MAMORI_LDAP_USER (+ admin MAMORI_*)
  */

@@ -39,7 +39,7 @@ const preferredAzureProvider = process.env.MAMORI_AZURE_PROVIDER || "";
 const azureUser =
   process.env.MAMORI_AZURE_USER || "testuser@omarmamori.onmicrosoft.com";
 
-const PROVIDER_RELOAD_MS = 5000;
+const PROVIDER_RELOAD_MS = 1500;
 const DEFAULT_DIR_USER_ID = "email";
 
 type ProviderSnapshot = {

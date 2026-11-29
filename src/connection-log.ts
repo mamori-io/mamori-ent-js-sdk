@@ -54,17 +54,24 @@ export class ConnectionLog {
   /**
    * Search connection / authentication events (DevExpress-style grid payload).
    * @param filter [["column","=","value"], ...]
+   * @param sort e.g. [{ selector: "inserted_at", desc: true }]. Without sort the
+   *   API applies no ORDER BY, so skip/take is not "most recent".
    */
   public static listEvents(
     api: MamoriService,
     from: number,
     to: number,
     filter?: any,
+    sort?: { selector: string; desc?: boolean }[],
   ): Promise<any> {
     let filters = prepareFilter(filter);
-    let payload: any = filter
-      ? { skip: from, take: to, filter: filters }
-      : { skip: from, take: to };
+    let payload: any = { skip: from, take: to };
+    if (filter) {
+      payload.filter = filters;
+    }
+    if (sort && sort.length) {
+      payload.sort = sort;
+    }
     return api.search_connection_events(payload);
   }
 

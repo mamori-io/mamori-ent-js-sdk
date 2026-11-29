@@ -6,6 +6,7 @@ import { DirectoryUser, MFA_PROVIDER } from "../user";
 import { noThrow, ignoreError } from "../utils";
 import {
   assertOperationOk,
+  assertProviderOption,
   col,
   directoryUserRows,
   isApiError,
@@ -16,7 +17,7 @@ import { selectQuery, sleep } from "./test-helper";
 /** Ephemeral Google provider name for MFA suite (does not touch googleworkspace). */
 export const GOOGLE_MFA_TEST_PROVIDER = "sdk_google_mfa_test";
 
-const PROVIDER_RELOAD_MS = 5000;
+const PROVIDER_RELOAD_MS = 1500;
 
 export type OAuthDirectoryProviderKind = "azure" | "google" | "awsidc";
 
@@ -39,6 +40,24 @@ export type GoogleCredentials = {
   adminEmail: string;
   serviceAccountJson: string;
   message: string;
+};
+
+/** Hub default Graph resource GUID (AzureADAuthProvider.DEFAULT_RESOURCE). */
+export const AZURE_DEFAULT_GRAPH_RESOURCE =
+  "00000003-0000-0000-c000-000000000000";
+
+export type AzureCredentials = {
+  providerName: string;
+  appId: string;
+  secret: string;
+  tenantId: string;
+  authority: string;
+  token: string;
+  resource: string;
+  userEmail: string;
+  userUpn: string;
+  dummyPassword: string;
+  userPassword: string;
 };
 
 function envTrim(name: string, fallback: string = ""): string {
@@ -148,6 +167,84 @@ export function googleUserFromEnv(): string {
   return envTrim("MAMORI_GOOGLE_USER", "omasri@mamori.io");
 }
 
+/** Pull tenant GUID/name from login.microsoftonline.com/{tenant}/... URLs. */
+function tenantIdFromAzureUrl(url: string): string {
+  const m = String(url || "").match(
+    /login\.microsoftonline\.com\/([^/]+)\//i,
+  );
+  if (!m || !m[1]) {
+    return "";
+  }
+  const id = m[1].trim();
+  if (!id || id.toLowerCase() === "common" || id.toLowerCase() === "organizations") {
+    return "";
+  }
+  return id;
+}
+
+/**
+ * Read Azure AD credentials from MAMORI_AZURE_* env.
+ * Accepts typo alias MAMORI_AZUER_USER_EMAIL for user email.
+ * Tenant synthesizes authority/token when those URLs are unset; also sent as tenant_id on create.
+ */
+export function azureCredentialsFromEnv(): AzureCredentials {
+  const testbatch = envTrim("MAMORI_TEST_BATCH");
+  const named = envTrim("MAMORI_AZURE_PROVIDER");
+  let tenantId = envTrim("MAMORI_AZURE_TENANT_ID");
+  let authority = envTrim("MAMORI_AZURE_AUTHORITY_URL");
+  let token = envTrim("MAMORI_AZURE_TOKEN_ENDPOINT");
+  if (tenantId) {
+    if (!authority) {
+      authority =
+        "https://login.microsoftonline.com/" +
+        tenantId +
+        "/oauth2/v2.0/authorize";
+    }
+    if (!token) {
+      token =
+        "https://login.microsoftonline.com/" +
+        tenantId +
+        "/oauth2/v2.0/token";
+    }
+  } else {
+    tenantId =
+      tenantIdFromAzureUrl(authority) || tenantIdFromAzureUrl(token);
+  }
+  return {
+    providerName: named || "test_azure_" + testbatch,
+    appId: envTrim("MAMORI_AZURE_APP_ID"),
+    secret: envTrim("MAMORI_AZURE_SECRET"),
+    tenantId,
+    authority,
+    token,
+    resource: envTrim(
+      "MAMORI_AZURE_RESOURCE",
+      AZURE_DEFAULT_GRAPH_RESOURCE,
+    ),
+    userEmail:
+      envTrim("MAMORI_AZURE_USER_EMAIL") ||
+      envTrim("MAMORI_AZUER_USER_EMAIL"),
+    userUpn: envTrim("MAMORI_AZURE_USER_UPN"),
+    dummyPassword: envTrim("MAMORI_AZURE_DUMMY_PASSWORD"),
+    userPassword: envTrim("MAMORI_AZURE_USER_PASSWORD"),
+  };
+}
+
+/** True when env has enough Azure app credentials to create + validate a provider. */
+export function azureValidateReady(): boolean {
+  const c = azureCredentialsFromEnv();
+  return !!(c.appId && c.secret && c.authority && c.token);
+}
+
+/** Directory subject UPN/email helpers for later Azure login tests. */
+export function azureUserUpnFromEnv(): string {
+  return azureCredentialsFromEnv().userUpn;
+}
+
+export function azureUserEmailFromEnv(): string {
+  return azureCredentialsFromEnv().userEmail;
+}
+
 /**
  * Toggle Google portal/resource PushTOTP MFA options (Google has no replace-device gate).
  * enabled=true sets PushTOTP on mfa_provider + portal + resource; false clears them.
@@ -181,6 +278,170 @@ export async function dropDirectoryUserIgnore(
   username: string,
 ): Promise<void> {
   await ignoreError(new DirectoryUser(providerName, username).delete(api));
+  if (username && username.trim()) {
+    const escaped = username.replace(/'/g, "''");
+    await ignoreError(
+      api.select("CALL DELETE_DIRECTORY_USER('', '" + escaped + "')"),
+    );
+  }
+}
+
+/**
+ * Drop directory users that may exist under either identifier mode
+ * (email shortname and/or UPN shortname).
+ */
+export async function dropAzureDirectoryUserCandidates(
+  api: MamoriService,
+  providerName: string,
+  ...usernames: string[]
+): Promise<void> {
+  const names = Array.from(
+    new Set(
+      usernames
+        .map((n) => String(n || "").trim())
+        .filter((n) => n !== ""),
+    ),
+  );
+  for (const name of names) {
+    await dropDirectoryUserIgnore(api, providerName, name);
+  }
+}
+
+export type AzureDirectoryUserIdentifier = "email" | "userPrincipalName";
+
+/**
+ * Update one Azure provider option and wait for reload.
+ * {@code property} is the update_provider body key (e.g. replace_device_token_workflow).
+ */
+export async function updateAzureProviderOption(
+  api: MamoriService,
+  providerName: string,
+  property: string,
+  value: string | boolean,
+): Promise<void> {
+  const normalized =
+    typeof value === "boolean" ? (value ? "true" : "false") : String(value);
+  const body: Record<string, string> = {
+    name: providerName,
+    type: MFA_PROVIDER.AZURE,
+  };
+  body[property] = normalized;
+  const r = await noThrow(api.update_provider(providerName, body));
+  assertOperationOk(
+    "update_provider " + property + "=" + normalized,
+    r,
+  );
+  await assertProviderOption(api, providerName, property, normalized);
+  await sleep(PROVIDER_RELOAD_MS);
+}
+
+/** Set AZURE_AD_DIRECTORY_USER_IDENTIFIER and wait for provider reload. */
+export async function updateAzureDirectoryUserIdentifier(
+  api: MamoriService,
+  providerName: string,
+  identifier: AzureDirectoryUserIdentifier,
+): Promise<void> {
+  await updateAzureProviderOption(
+    api,
+    providerName,
+    "directory_user_identifier",
+    identifier,
+  );
+}
+
+/** Toggle replace_device_token_workflow and wait for provider reload. */
+export async function updateAzureReplaceDeviceToken(
+  api: MamoriService,
+  providerName: string,
+  enabled: boolean,
+): Promise<void> {
+  await updateAzureProviderOption(
+    api,
+    providerName,
+    "replace_device_token_workflow",
+    enabled,
+  );
+}
+
+function alreadyExistsDirectoryUsername(createResult: unknown): string {
+  const msg =
+    createResult && typeof createResult === "object"
+      ? String(
+          (createResult as any).response?.data?.message ||
+            (createResult as any).message ||
+            JSON.stringify(createResult),
+        )
+      : String(createResult || "");
+  const m = msg.match(/Directory user\s+(.+?)\s+already exists/i);
+  return m && m[1] ? m[1].trim() : "";
+}
+
+/**
+ * ADD_DIRECTORY_USER via CALL+select so Hub returns shortname rows.
+ * Cleans up "already exists" under a different identifier, then retries.
+ * @returns canonical shortname stored in SYS.DIRECTORY_USERS
+ */
+export async function addAzureDirectoryUserBySearch(
+  api: MamoriService,
+  providerName: string,
+  searchUsername: string,
+): Promise<string> {
+  const escapedProvider = providerName.replace(/'/g, "''");
+  const escapedUser = searchUsername.replace(/'/g, "''");
+  const callSql =
+    "CALL ADD_DIRECTORY_USER('" +
+    escapedProvider +
+    "', '" +
+    escapedUser +
+    "')";
+
+  const createOnce = () => noThrow(api.select(callSql));
+  let createResult = await createOnce();
+  const existsAs = alreadyExistsDirectoryUsername(createResult);
+  if (existsAs) {
+    await dropDirectoryUserIgnore(api, providerName, existsAs);
+    createResult = await createOnce();
+  }
+  if (isApiError(createResult)) {
+    throw new Error(
+      "ADD_DIRECTORY_USER(" +
+        providerName +
+        ", " +
+        searchUsername +
+        ") failed: " +
+        JSON.stringify(createResult),
+    );
+  }
+  assertOperationOk(
+    "ADD_DIRECTORY_USER(" + searchUsername + ")",
+    createResult,
+  );
+  const created = rowsOf(createResult);
+  let shortname = "";
+  if (created.length > 0) {
+    shortname = String(col(created[0], "shortname") || "").trim();
+  }
+  if (!shortname) {
+    // Fall back: row may already exist under the search key or resolved id
+    const rows = await directoryUserRows(api, searchUsername);
+    if (rows.length > 0) {
+      shortname = String(
+        col(rows[0], "username") || col(rows[0], "USERNAME") || "",
+      ).trim();
+    }
+  }
+  if (!shortname) {
+    throw new Error(
+      "ADD_DIRECTORY_USER returned no shortname for search=" + searchUsername,
+    );
+  }
+  const rows = await directoryUserRows(api, shortname);
+  if (rows.length === 0) {
+    throw new Error(
+      "directory user create: no SYS.DIRECTORY_USERS row for " + shortname,
+    );
+  }
+  return shortname;
 }
 
 export async function addDirectoryUserAsserted(
@@ -231,6 +492,26 @@ export function googleProviderCreateBody(
   }
   if (c.redirectUri) {
     body.redirect_uri = c.redirectUri;
+  }
+  return body;
+}
+
+/** Body for POST /v1/providers (type=azure). */
+export function azureProviderCreateBody(
+  name?: string,
+): Record<string, string> {
+  const c = azureCredentialsFromEnv();
+  const body: Record<string, string> = {
+    name: name || c.providerName,
+    type: MFA_PROVIDER.AZURE,
+    client_id: c.appId,
+    secret: c.secret,
+    authority: c.authority,
+    token: c.token,
+    resource: c.resource || AZURE_DEFAULT_GRAPH_RESOURCE,
+  };
+  if (c.tenantId) {
+    body.tenant_id = c.tenantId;
   }
   return body;
 }
@@ -299,6 +580,49 @@ export async function dropProviderIgnore(
   name: string,
 ): Promise<void> {
   await ignoreError(api.drop_provider(name));
+}
+
+/**
+ * Ordered default authentication chain from GET /v1/providers
+ * (rows with is_default != "-1", sorted by is_default index).
+ */
+export async function getDefaultProviderChain(
+  api: MamoriService,
+): Promise<string[]> {
+  const listed = await noThrow(api.providers());
+  if (isApiError(listed)) {
+    throw new Error("providers() failed: " + JSON.stringify(listed));
+  }
+  const withIndex = rowsOf(listed)
+    .map((r) => {
+      const name = String(
+        col(r, "provider_name") || col(r, "name") || "",
+      ).trim();
+      const raw = col(r, "is_default");
+      const idx =
+        raw == null || String(raw).trim() === "" || String(raw) === "-1"
+          ? -1
+          : Number(raw);
+      return { name, idx };
+    })
+    .filter((x) => x.name && x.idx >= 0);
+  withIndex.sort((a, b) => a.idx - b.idx);
+  return withIndex.map((x) => x.name);
+}
+
+/** POST /v1/defaults/provider — empty array clears the chain (NONE). */
+export async function setDefaultProviderChain(
+  api: MamoriService,
+  names: string[],
+): Promise<any> {
+  const r = await noThrow(
+    api.set_default_provider_chain({ provider_names: names }),
+  );
+  assertOperationOk(
+    "set_default_provider_chain(" + JSON.stringify(names) + ")",
+    r,
+  );
+  return r;
 }
 
 /** Count pushtotp rows for a user in SYS.USER_AUTHENTICATION_PROVIDERS. */

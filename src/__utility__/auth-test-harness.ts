@@ -2,13 +2,18 @@
  * Shared admin + subject session helpers for auth / MFA / connection catalog asserts (ch10588).
  */
 import * as https from "https";
+import axios from "axios";
 import { MamoriService, io_connectionlog } from "../api";
 import { noThrow, ignoreError } from "../utils";
 import { selectQuery, sleep } from "./test-helper";
 
 export const PORTAL_LOGIN_APPLICATION = "Mamori Portal Login";
 
-export const INSECURE_HTTPS = new https.Agent({ rejectUnauthorized: false });
+/** keepAlive false avoids Jest open-handle warnings from idle TLS sockets. */
+export const INSECURE_HTTPS = new https.Agent({
+  rejectUnauthorized: false,
+  keepAlive: false,
+});
 
 export function rowsOf(res: any): any[] {
   if (!res) {
@@ -103,6 +108,191 @@ export function portalLogin(
   );
 }
 
+/**
+ * Start portal login with a client HTTP timeout so the request cannot hang
+ * for Hub's full Azure device-code wait (~3 minutes).
+ * Returns abort() so OFF tests can cancel and let Jest exit cleanly.
+ */
+export function firePortalLogin(
+  host: string,
+  user: string,
+  password: string,
+  httpTimeoutMs: number = 30000,
+  httpsAgent: https.Agent = INSECURE_HTTPS,
+): { promise: Promise<any>; abort: () => void } {
+  const cancelSource = axios.CancelToken.source();
+  const ephemeral = axios.create({
+    baseURL: host,
+    httpsAgent,
+    timeout: httpTimeoutMs,
+  });
+  const pending = noThrow(
+    ephemeral
+      .request({
+        method: "GET",
+        url: "/",
+        cancelToken: cancelSource.token,
+      })
+      .then((root: any) => {
+        const body = String(root.data || "");
+        const csrf = body
+          .split(/[<>]/)
+          .filter((s: string) => s.match(/csrf-token/))
+          .map((s: string) =>
+            s.replace(/^.*content="/, "").replace(/".*$/, ""),
+          )[0];
+        const cookies = (root.headers["set-cookie"] || []).map((s: string) => {
+          return String(s).split(";")[0];
+        });
+        return ephemeral.request({
+          method: "POST",
+          url: "/sessions/login",
+          data: {
+            username: String(user).toLowerCase(),
+            password,
+            application: PORTAL_LOGIN_APPLICATION,
+          },
+          headers: {
+            Cookie: cookies,
+            "X-CSRF-Token": csrf,
+          },
+          cancelToken: cancelSource.token,
+          timeout: httpTimeoutMs,
+        });
+      })
+      .then((resp: any) => resp.data),
+  );
+  return {
+    promise: pending,
+    abort: () => {
+      try {
+        cancelSource.cancel("portal-off collect done");
+      } catch (_e) {
+        // ignore
+      }
+    },
+  };
+}
+
+/**
+ * Start VALIDATE AUTHENTICATION … WITH PROVIDER with a short axios timeout
+ * (admin session cookies from {@code api}).
+ *
+ * Uses a dedicated axios instance so a long device-code validate cannot block
+ * the shared admin {@code api._http} connection pool. Note: the same Elixir
+ * Cirro session is still held until the request completes or is aborted — use
+ * a separate logged-in probe client for connection-log polling, and call
+ * {@code abort} before cleanup.
+ */
+export function fireValidateProvider(
+  api: MamoriService,
+  provider: string,
+  username: string,
+  password: string,
+  httpTimeoutMs: number = 30000,
+): { promise: Promise<any>; abort: () => void } {
+  const http = (api as any)._http;
+  const cookies = (api as any)._cookies;
+  const csrf = (api as any)._csrf;
+  const body = { provider, username, password };
+  const cancelSource = axios.CancelToken.source();
+  // Ephemeral client: same base/agent/cookies, separate connection pool.
+  const ephemeral = axios.create({
+    baseURL: http.defaults.baseURL,
+    httpsAgent: http.defaults.httpsAgent,
+    timeout: httpTimeoutMs,
+  });
+  const pending = noThrow(
+    ephemeral
+      .request({
+        method: "POST",
+        url: "/api/v1/provider/validate",
+        data: body,
+        headers: {
+          Cookie: cookies,
+          "X-CSRF-Token": csrf,
+        },
+        timeout: httpTimeoutMs,
+        cancelToken: cancelSource.token,
+      })
+      .then((resp: any) => resp.data),
+  );
+  return {
+    promise: pending,
+    abort: () => {
+      try {
+        cancelSource.cancel("validate-off collect done");
+      } catch (_e) {
+        // ignore
+      }
+    },
+  };
+}
+
+/**
+ * Poll connection/auth events until any substring matches (case-insensitive)
+ * or timeout. Used so device-code tests pass when the flow starts / email is
+ * sent, without awaiting Hub's multi-minute device-code completion.
+ */
+export async function waitForAuthEventsMatching(
+  api: MamoriService,
+  substrings: string[],
+  opts?: {
+    timeoutMs?: number;
+    intervalMs?: number;
+    take?: number;
+    connectionId?: string | number;
+    /** When set (and connectionId not fixed), resolve newest portal-login connection each poll. */
+    loginUsername?: string;
+    clientApplication?: string;
+  },
+): Promise<any[]> {
+  const timeoutMs = opts && opts.timeoutMs != null ? opts.timeoutMs : 45000;
+  const intervalMs = opts && opts.intervalMs != null ? opts.intervalMs : 1500;
+  const take = opts && opts.take != null ? opts.take : 200;
+  const deadline = Date.now() + timeoutMs;
+  let last: any[] = [];
+  let resolvedConnectionId = opts && opts.connectionId;
+  while (Date.now() < deadline) {
+    if (resolvedConnectionId == null && opts && opts.loginUsername) {
+      resolvedConnectionId = await latestConnectionIdForUser(
+        api,
+        opts.loginUsername,
+        opts.clientApplication || PORTAL_LOGIN_APPLICATION,
+      );
+    }
+    last = await listAuthEventsRecent(api, take, resolvedConnectionId);
+    if (messagesContainAny(last, substrings)) {
+      return last.filter((ev) => {
+        const t = eventText(ev);
+        return substrings.some((s) => t.indexOf(s.toLowerCase()) >= 0);
+      });
+    }
+    await sleep(intervalMs);
+  }
+  throw new Error(
+    "Timed out after " +
+      timeoutMs +
+      "ms waiting for auth events matching " +
+      JSON.stringify(substrings) +
+      "; connectionId=" +
+      String(resolvedConnectionId) +
+      "; lastCount=" +
+      last.length +
+      "; lastSample=" +
+      JSON.stringify(last.slice(0, 10).map(eventText)).slice(0, 1500),
+  );
+}
+
+/** Substrings that indicate Azure device-code flow started / email dispatched. */
+export const DEVICE_CODE_FLOW_EVENT_NEEDLES = [
+  "sending device code email",
+  "initiating device code flow",
+  "device code email",
+  "msal device code",
+  "device code",
+];
+
 export async function assertProviderOption(
   api: MamoriService,
   providerName: string,
@@ -172,7 +362,7 @@ export async function listConnectionLogForUser(
 
 /**
  * Recent connection/auth events. Prefer connection_id when known; otherwise take a
- * recent page and filter client-side by message text / username.
+ * recent page (ORDER BY inserted_at DESC — without sort, skip/take is not recent).
  */
 export async function listAuthEventsRecent(
   api: MamoriService,
@@ -183,12 +373,40 @@ export async function listAuthEventsRecent(
     ? [["connection_id", "=", connectionId]]
     : undefined;
   const res = await noThrow(
-    io_connectionlog.ConnectionLog.listEvents(api, 0, take, filter),
+    io_connectionlog.ConnectionLog.listEvents(api, 0, take, filter, [
+      { selector: "inserted_at", desc: true },
+    ]),
   );
   if (res && (res as any).errors) {
     return [];
   }
   return rowsOf(res);
+}
+
+/**
+ * Newest connection_log row for a portal-login (or any) user — used to scope
+ * auth-event polls while a login request is still in flight.
+ */
+export async function latestConnectionIdForUser(
+  api: MamoriService,
+  loginUsername: string,
+  clientApplication?: string,
+): Promise<string | number | undefined> {
+  const rows = await listConnectionLogForUser(api, loginUsername, 40);
+  const wantApp = (clientApplication || "").toLowerCase();
+  for (const r of rows) {
+    if (wantApp) {
+      const app = String(col(r, "client_application") || "").toLowerCase();
+      if (app !== wantApp) {
+        continue;
+      }
+    }
+    const id = col(r, "id") || col(r, "connection_id");
+    if (id != null && String(id).trim() !== "") {
+      return id;
+    }
+  }
+  return undefined;
 }
 
 /**

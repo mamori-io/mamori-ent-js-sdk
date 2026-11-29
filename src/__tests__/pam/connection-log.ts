@@ -10,7 +10,7 @@
  *   MAMORI_RDP_RECORDING_ID — RDP recording id for download URL test
  *
  * Auth-driven connection log / connection_events asserts (admin after subject login)
- * live in system/api.replace-device-token.ts and __utility__/auth-test-harness.ts.
+ * live in crud/provider-azure.ts and __utility__/auth-test-harness.ts.
  * This file remains PAM/recording-focused plus a soft ambient extra_properties smoke check.
  */
 import {
