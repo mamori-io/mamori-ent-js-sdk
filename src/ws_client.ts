@@ -62,6 +62,54 @@ export class MamoriWebsocketClient extends Eventable {
 
             this.sock.addEventListener("message", (event) => {
                 let response = JSON.parse(event.data.toString());
+                // #region agent log
+                try {
+                    const keys = response && typeof response === "object" ? Object.keys(response) : [];
+                    const hasTask = !!(response && response.task);
+                    const payload = {
+                        sessionId: "f6a6b4",
+                        hypothesisId: hasTask ? "H-ok" : "H1-H5",
+                        location: "ws_client.ts:message",
+                        message: hasTask ? "ws response has task" : "ws response missing task",
+                        data: {
+                            hasTask,
+                            taskType: response && response.task == null ? "nullish" : typeof (response && response.task),
+                            keys,
+                            error: !!(response && response.error),
+                            complete: response && response.complete,
+                            command: response && (response.command || (response.task && response.task.command)),
+                            pendingReqIds: this.requests.map((r) => r.id),
+                            rawPreview: String(event.data).slice(0, 500),
+                        },
+                        timestamp: Date.now(),
+                    };
+                    const fs = require("fs") as typeof import("fs");
+                    fs.appendFileSync(
+                        "/vagrant/dm/.cursor/debug-f6a6b4.log",
+                        JSON.stringify(payload) + "\n",
+                    );
+                    fetch("http://localhost:7717/ingest/d9613878-9a76-46e3-9c79-0350bdc432a9", {
+                        method: "POST",
+                        headers: {
+                            "Content-Type": "application/json",
+                            "X-Debug-Session-Id": "f6a6b4",
+                        },
+                        body: JSON.stringify(payload),
+                    }).catch(() => {});
+                } catch (_e) {
+                    // ignore debug failures
+                }
+                // #endregion
+                // Unsolicited in-page frames (InPageMfa) — not correlated to a task id.
+                if (response && response.command && (response.task == null || response.task.id == null)) {
+                    if (response.command === "mfa" || response.command === "connect-phase") {
+                        this.trigger(response.command, response);
+                        return;
+                    }
+                }
+                if (!response.task || response.task.id == null) {
+                    return;
+                }
                 this.requests = this.requests.filter((req) => {
                     if (req.id === Number(response.task.id)) {
                         if (response.error) {
