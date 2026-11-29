@@ -5,13 +5,25 @@ const testbatch = process.env.MAMORI_TEST_BATCH || '';
 const host = process.env.MAMORI_SERVER || '';
 const username = process.env.MAMORI_USERNAME || '';
 const password = process.env.MAMORI_PASSWORD || '';
+const pgDatasource = process.env.MAMORI_PG_DATASOURCE || '';
 
 const INSECURE = new io_https.Agent({ rejectUnauthorized: false });
+
+function addSshLoginSql(name: string): string {
+  return (
+    "call add_ssh_login('" +
+    name +
+    "', 'ssh://user@127.0.0.1', null, '', '', '30')"
+  );
+}
 
 describe('script CRUD and execute', () => {
   let api: MamoriService;
   const mamoriName = 'test_script_mamori_' + testbatch;
   const sqlName = 'test_script_sql_' + testbatch;
+  const sqlOkName = 'test_script_sql_ok_' + testbatch;
+  const sshName = 'test_script_ssh_' + testbatch;
+  const sshLogin = 'test_script_ssh_login_' + testbatch;
 
   beforeAll(async () => {
     api = new MamoriService(host, INSECURE);
@@ -25,12 +37,13 @@ describe('script CRUD and execute', () => {
   });
 
   async function cleanup() {
-    for (const name of [mamoriName, sqlName]) {
+    for (const name of [mamoriName, sqlName, sqlOkName, sshName, mamoriName + '_arr']) {
       const existing = await io_utils.ignoreError(io_script.Script.getByName(api, name));
       if (existing && existing.id) {
         await io_utils.ignoreError(existing.delete(api));
       }
     }
+    await io_utils.ignoreError(api.select("call delete_ssh_login('" + sshLogin + "')"));
   }
 
   test('mamori script create, run with typed outs, update, delete', async () => {
@@ -44,7 +57,8 @@ describe('script CRUD and execute', () => {
         { name: 'n', direction: 'in', type: 'number', default: 1 },
         { name: 'greeting', direction: 'out', type: 'string' },
         { name: 'count', direction: 'out', type: 'number' },
-      ]);
+      ])
+      .withRunAs(username);
 
     const created = await io_utils.noThrow(script.create(api));
     expect(created).toSucceed();
@@ -54,6 +68,9 @@ describe('script CRUD and execute', () => {
     expect(stored).toBeTruthy();
     expect(stored!.target_type).toBe('MAMORI');
     expect(stored!.id).toBe(script.id);
+    expect(String(stored!.run_as || '').toLowerCase()).toBe(username.toLowerCase());
+    expect(stored!.sudo_secret).toBeFalsy();
+    expect(stored!.kickoff_cmd).toBeFalsy();
 
     const run = await io_utils.noThrow(script.run(api, { who: 'sdk', n: 4 }));
     expect(run.errors).not.toBe(true);
@@ -62,8 +79,12 @@ describe('script CRUD and execute', () => {
     expect(Number(run.result.outs.count)).toBe(5);
 
     script.body = 'parameters.out.set("greeting", "updated"); parameters.out.set("count", 99);';
+    script.withRunAs(null);
     const updated = await io_utils.noThrow(script.update(api));
     expect(updated).toSucceed();
+
+    const afterUpdate = await io_utils.noThrow(io_script.Script.getByName(api, mamoriName));
+    expect(afterUpdate!.run_as).toBeFalsy();
 
     const run2 = await io_utils.noThrow(script.run(api, {}));
     expect(run2.success).toBe(true);
@@ -104,6 +125,60 @@ describe('script CRUD and execute', () => {
 
     const created = await io_utils.noThrow(script.create(api));
     expect(created.errors).toBeTruthy();
+  });
+
+  (pgDatasource ? test : test.skip)(
+    'sql script create with run_as against env datasource',
+    async () => {
+      const script = new io_script.Script(sqlOkName, 'SQL', 'select 1 as n')
+        .withTarget('SQL', pgDatasource)
+        .withRunAs(username)
+        .withParameters([{ name: 'n', direction: 'out', type: 'number' }]);
+
+      expect(await io_utils.noThrow(script.create(api))).toSucceed();
+      const stored = await io_utils.noThrow(io_script.Script.getByName(api, sqlOkName));
+      expect(stored).toBeTruthy();
+      expect(stored!.target_type).toBe('SQL');
+      expect(String(stored!.target_name)).toBe(pgDatasource);
+      expect(String(stored!.run_as || '').toLowerCase()).toBe(username.toLowerCase());
+      expect(stored!.sudo_secret).toBeFalsy();
+      expect(stored!.kickoff_cmd).toBeFalsy();
+      expect(await io_utils.noThrow(script.delete(api))).toSucceed();
+    },
+  );
+
+  test('ssh script create against missing login fails validation', async () => {
+    const script = new io_script.Script(sshName, 'SSH', 'echo hi')
+      .withTarget('SSH', 'no_such_ssh_login_zzxxyy')
+      .withKickoffCmd('/bin/bash')
+      .withParameters([]);
+
+    const created = await io_utils.noThrow(script.create(api));
+    expect(created.errors).toBeTruthy();
+  });
+
+  test('ssh script create stores kickoff_cmd and target', async () => {
+    await io_utils.ignoreError(api.select("call delete_ssh_login('" + sshLogin + "')"));
+    const made = await io_utils.noThrow(api.select(addSshLoginSql(sshLogin)));
+    expect(made.errors).not.toBe(true);
+
+    const script = new io_script.Script(sshName, 'SSH', 'echo hello')
+      .withTarget('SSH', sshLogin)
+      .withKickoffCmd('/bin/bash -s')
+      .withRunAs(username)
+      .withParameters([]);
+
+    expect(await io_utils.noThrow(script.create(api))).toSucceed();
+    const stored = await io_utils.noThrow(io_script.Script.getByName(api, sshName));
+    expect(stored).toBeTruthy();
+    expect(stored!.target_type).toBe('SSH');
+    expect(String(stored!.target_name)).toBe(sshLogin);
+    expect(String(stored!.kickoff_cmd)).toBe('/bin/bash -s');
+    expect(String(stored!.run_as || '').toLowerCase()).toBe(username.toLowerCase());
+    expect(stored!.sudo_secret).toBeFalsy();
+
+    expect(await io_utils.noThrow(script.delete(api))).toSucceed();
+    await io_utils.ignoreError(api.select("call delete_ssh_login('" + sshLogin + "')"));
   });
 
   test('script tags - add/remove and cascade on delete', async () => {

@@ -10,7 +10,7 @@ import { MamoriService } from './api';
 import { ISerializable } from './i-serializable';
 import { Tag, assignResourceTag, clearResourceTag } from './tag';
 
-export type ScriptTargetType = 'MAMORI' | 'SQL';
+export type ScriptTargetType = 'MAMORI' | 'SQL' | 'SSH';
 
 export type ScriptParamType =
   | 'string'
@@ -108,6 +108,16 @@ function queryRows(res: any): any[] {
   return [];
 }
 
+function languageForTarget(targetType: ScriptTargetType): string {
+  if (targetType === 'MAMORI') {
+    return 'text/javascript';
+  }
+  if (targetType === 'SSH') {
+    return 'text/x-sh';
+  }
+  return 'text/sql';
+}
+
 export class Script implements ISerializable {
   id?: number;
   name: string;
@@ -117,6 +127,12 @@ export class Script implements ISerializable {
   body: string;
   parameters: ScriptParameter[];
   capabilities: ScriptCapabilities;
+  /** Optional grantee identity the script runs as (Hub RUN_AS). */
+  run_as: string | null;
+  /** SSH only: secret name for sudo elevation. */
+  sudo_secret: string | null;
+  /** SSH only: remote kickoff command (script body on stdin). */
+  kickoff_cmd: string | null;
 
   public constructor(
     name: string,
@@ -127,9 +143,12 @@ export class Script implements ISerializable {
     this.target_type = targetType;
     this.target_name = null;
     this.body = body;
-    this.language = targetType === 'MAMORI' ? 'text/javascript' : 'text/sql';
+    this.language = languageForTarget(targetType);
     this.parameters = [];
     this.capabilities = null;
+    this.run_as = null;
+    this.sudo_secret = null;
+    this.kickoff_cmd = null;
   }
 
   public static build(ds: any): Script {
@@ -199,6 +218,14 @@ export class Script implements ISerializable {
       }
     }
     this.capabilities = capabilities == null ? null : capabilities;
+    const runAs = col(record, 'run_as');
+    this.run_as = runAs == null || runAs === '' ? null : String(runAs);
+    const sudoSecret = col(record, 'sudo_secret');
+    this.sudo_secret =
+      sudoSecret == null || sudoSecret === '' ? null : String(sudoSecret);
+    const kickoffCmd = col(record, 'kickoff_cmd');
+    this.kickoff_cmd =
+      kickoffCmd == null || kickoffCmd === '' ? null : String(kickoffCmd);
     return this;
   }
 
@@ -218,7 +245,11 @@ export class Script implements ISerializable {
   withTarget(targetType: ScriptTargetType, targetName: string | null = null): Script {
     this.target_type = targetType;
     this.target_name = targetName;
-    this.language = targetType === 'MAMORI' ? 'text/javascript' : 'text/sql';
+    this.language = languageForTarget(targetType);
+    if (targetType !== 'SSH') {
+      this.sudo_secret = null;
+      this.kickoff_cmd = null;
+    }
     return this;
   }
 
@@ -232,6 +263,23 @@ export class Script implements ISerializable {
     return this;
   }
 
+  withRunAs(runAs: string | null): Script {
+    this.run_as = runAs == null || runAs === '' ? null : String(runAs);
+    return this;
+  }
+
+  withSudoSecret(sudoSecret: string | null): Script {
+    this.sudo_secret =
+      sudoSecret == null || sudoSecret === '' ? null : String(sudoSecret);
+    return this;
+  }
+
+  withKickoffCmd(kickoffCmd: string | null): Script {
+    this.kickoff_cmd =
+      kickoffCmd == null || kickoffCmd === '' ? null : String(kickoffCmd);
+    return this;
+  }
+
   public async create(api: MamoriService): Promise<any> {
     const result = await api.call(
       'CREATE_SCRIPT',
@@ -241,6 +289,9 @@ export class Script implements ISerializable {
       this.body,
       JSON.stringify(this.parameters || []),
       this.capabilities == null ? null : JSON.stringify(this.capabilities),
+      this.run_as,
+      this.sudo_secret,
+      this.kickoff_cmd,
     );
     const id = extractId(result);
     if (id != null) {
@@ -262,6 +313,9 @@ export class Script implements ISerializable {
       this.body,
       JSON.stringify(this.parameters || []),
       this.capabilities == null ? null : JSON.stringify(this.capabilities),
+      this.run_as,
+      this.sudo_secret,
+      this.kickoff_cmd,
     );
   }
 
