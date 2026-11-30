@@ -1,4 +1,3 @@
-import * as fs from 'fs';
 import { MamoriService } from '../../api';
 import { io_https, io_utils, io_role, io_datasource, io_permission, io_db_credential } from '../../api';
 import { selectQuery, sleep } from '../../__utility__/test-helper';
@@ -10,7 +9,8 @@ import '../../__utility__/jest/error_matcher';
  * CREDENTIAL USAGE for that datasource and is granted the select role.
  *
  * Roles are {test}_db_select and {test}_{datasource}. Every datasource uses
- * the local Mamori Postgres database named postgres.
+ * Postgres from MAMORI_DB_* env (database defaults to postgres).
+ * Skips when MAMORI_DB_HOST, MAMORI_DB_PORT, or MAMORI_DB_PASSWORD is unset.
  *
  * Call granted_ds_access_v2 with a table alias. Derby rejects an unaliased
  * reference to that function.
@@ -23,42 +23,15 @@ const username = process.env.MAMORI_USERNAME || '';
 const password = process.env.MAMORI_PASSWORD || '';
 const testName = ('test_wsql' + testbatch).toLowerCase();
 
-/**
- * Local Mamori Postgres from derby.properties. Datasources use the database
- * named postgres on that instance, so the test does not need an external database.
- */
-function readLocalMamoriPostgres(): { host: string; port: string; user: string; password: string; database: string } | null {
-    const paths = [
-        process.env.MAMORI_HOME ? process.env.MAMORI_HOME + '/var/derby.properties' : '',
-        '/opt/mamori/var/derby.properties',
-    ].filter(path => path);
-    for (const path of paths) {
-        try {
-            const text = fs.readFileSync(path, 'utf8');
-            const url = (text.match(/^mamori\.rms\.connectionUrl=(.*)$/m) || [])[1] || '';
-            const user = (text.match(/^mamori\.rms\.user=(.*)$/m) || [])[1] || '';
-            const dbPasswordValue = (text.match(/^mamori\.rms\.password=(.*)$/m) || [])[1] || '';
-            const parsed = url.match(/^jdbc:postgresql:\/\/([^:/]+):(\d+)\/([^/?]+)/);
-            if (!parsed || !user || !dbPasswordValue || dbPasswordValue === 'REPLACEME') {
-                continue;
-            }
-            return { host: parsed[1], port: parsed[2], user, password: dbPasswordValue, database: 'postgres' };
-        } catch (_e) {
-            // Try the next properties file.
-        }
-    }
-    return null;
-}
-
-const localPg = readLocalMamoriPostgres();
-const dbUsername = localPg ? localPg.user : (process.env.MAMORI_DB_USERNAME || 'postgres');
-const dbPassword = localPg ? localPg.password : (process.env.MAMORI_DB_PASSWORD || '');
-const dbHost = localPg ? localPg.host : (process.env.MAMORI_DB_HOST || 'localhost');
-const dbPort = localPg ? localPg.port : (process.env.MAMORI_DB_PORT || '54321');
-const dbName = localPg ? localPg.database : 'postgres';
+const dbUsername = process.env.MAMORI_DB_USERNAME || 'postgres';
+const dbPassword = process.env.MAMORI_DB_PASSWORD || '';
+const dbHost = process.env.MAMORI_DB_HOST || '';
+const dbPort = process.env.MAMORI_DB_PORT || '';
+const dbName = process.env.MAMORI_DB_NAME || 'postgres';
+const dbEnvReady = !!(dbHost && dbPort && dbPassword);
 
 const INSECURE = new io_https.Agent({ rejectUnauthorized: false });
-const dbtest = dbPassword ? test : test.skip;
+const dbtest = dbEnvReady ? test : test.skip;
 
 const SELECT_ROLE_PRIVILEGES = [
     'ALTER SESSION',

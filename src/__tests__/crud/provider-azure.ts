@@ -1,6 +1,7 @@
 /**
  * Env-gated Azure directory provider lifecycle, directory identifier toggle,
- * replace-device-token portal-login paths, and validate-user-login
+ * admin ENROLL_DIRECTORY_MFA_IF_NEEDED (replace/PushTOTP), replace-device-token
+ * portal-login paths, and validate-user-login
  * (VALIDATE AUTHENTICATION … WITH PROVIDER) for skip device code on/off.
  *
  * Required env (else describe skipped):
@@ -14,9 +15,8 @@
  *   MAMORI_AZURE_PROVIDER (default test_azure_${MAMORI_TEST_BATCH})
  *   MAMORI_AZURE_RESOURCE (default Graph GUID)
  *   MAMORI_AZURE_USER_EMAIL / MAMORI_AZUER_USER_EMAIL, MAMORI_AZURE_USER_UPN
- *     (required for directory-identifier and device-code tests)
- *   MAMORI_AZURE_DUMMY_PASSWORD, MAMORI_AZURE_USER_PASSWORD
- *     (device-code tests need at least one password)
+ *     (required for directory-identifier, enroll-MFA, and device-code tests)
+ *   MAMORI_AZURE_USER_PASSWORD (required for skip-device portal/validate tests)
  */
 import { MamoriService, io_https, io_utils } from "../../api";
 import {
@@ -44,12 +44,15 @@ import {
   azureCredentialsFromEnv,
   azureProviderCreateBody,
   azureValidateReady,
+  countPushTotpRows,
   createProviderAsserted,
   dropAzureDirectoryUserCandidates,
   dropProviderIgnore,
+  enrollDirectoryMfaIfNeeded,
   getDefaultProviderChain,
   getProviderAsserted,
   setDefaultProviderChain,
+  updateAzureDirectoryMfa,
   updateAzureDirectoryUserIdentifier,
   updateAzureProviderOption,
   updateAzureReplaceDeviceToken,
@@ -84,8 +87,7 @@ describeIf(
     const providerName = creds.providerName;
     const userUpn = creds.userUpn;
     const userEmail = creds.userEmail;
-    const dummyPassword = creds.dummyPassword;
-    const userPassword = creds.userPassword || dummyPassword;
+    const userPassword = creds.userPassword;
     let originalChain: string[] = [];
 
     beforeAll(async () => {
@@ -156,20 +158,21 @@ describeIf(
       } catch (_e) {
         // ignore
       }
-      try {
-        INSECURE_HTTPS.destroy();
-      } catch (_e) {
-        // ignore
-      }
-      // Agent.destroy marks sockets destroyed, but TLS ShutdownWrap can linger ~50ms.
-      const forceCloseSockets = () => {
+      // Do not destroy shared INSECURE_HTTPS (module singleton used by harness).
+      // Agent.destroy marks sockets destroyed, but TLS ShutdownWrap / Timers can linger.
+      const forceCloseHandles = () => {
         const handles = (process as any)._getActiveHandles?.() || [];
         for (const h of handles) {
           const name =
             h && h.constructor && h.constructor.name
               ? String(h.constructor.name)
               : "";
-          if (name !== "TLSSocket" && name !== "Socket") {
+          if (
+            name !== "TLSSocket" &&
+            name !== "Socket" &&
+            name !== "Timeout" &&
+            name !== "Immediate"
+          ) {
             continue;
           }
           try {
@@ -188,26 +191,35 @@ describeIf(
           }
         }
       };
-      forceCloseSockets();
+      forceCloseHandles();
       const drainStart = Date.now();
-      while (Date.now() - drainStart < 250) {
-        const handles = (process as any)._getActiveHandles?.() || [];
-        const requests = (process as any)._getActiveRequests?.() || [];
-        const hasTls = handles.some(
+      let lastHandles: any[] = [];
+      let lastRequests: any[] = [];
+      while (Date.now() - drainStart < 2000) {
+        lastHandles = (process as any)._getActiveHandles?.() || [];
+        lastRequests = (process as any)._getActiveRequests?.() || [];
+        const hasTls = lastHandles.some(
           (h: any) =>
             h &&
             h.constructor &&
             (h.constructor.name === "TLSSocket" ||
               h.constructor.name === "Socket"),
         );
-        const hasShutdown = requests.some(
+        const hasTimer = lastHandles.some(
+          (h: any) =>
+            h &&
+            h.constructor &&
+            (h.constructor.name === "Timeout" ||
+              h.constructor.name === "Immediate"),
+        );
+        const hasShutdown = lastRequests.some(
           (r: any) =>
             r && r.constructor && String(r.constructor.name) === "ShutdownWrap",
         );
-        if (!hasTls && !hasShutdown) {
+        if (!hasTls && !hasTimer && !hasShutdown) {
           break;
         }
-        forceCloseSockets();
+        forceCloseHandles();
         await new Promise((r) => setImmediate(r));
       }
     }, 30000);
@@ -289,8 +301,66 @@ describeIf(
       120000,
     );
 
+    const enrollMfaTest = dirIdReady ? test : test.skip;
+
+    enrollMfaTest(
+      "replace true then false: ENROLL_DIRECTORY_MFA_IF_NEEDED pushtotp rows",
+      async () => {
+        await updateAzureDirectoryUserIdentifier(api, providerName, "email");
+        await dropAzureDirectoryUserCandidates(
+          api,
+          providerName,
+          userEmail,
+          userUpn,
+        );
+
+        await updateAzureDirectoryMfa(api, providerName, true);
+        await dropAzureDirectoryUserCandidates(
+          api,
+          providerName,
+          userEmail,
+          userUpn,
+        );
+        const shortnameOn = await addAzureDirectoryUserBySearch(
+          api,
+          providerName,
+          userUpn,
+        );
+        expect(shortnameOn.toLowerCase()).toBe(userEmail.toLowerCase());
+        await enrollDirectoryMfaIfNeeded(api, shortnameOn, providerName);
+        expect(await countPushTotpRows(api, shortnameOn)).toBeGreaterThan(0);
+
+        await dropAzureDirectoryUserCandidates(
+          api,
+          providerName,
+          userEmail,
+          userUpn,
+          shortnameOn,
+        );
+
+        await updateAzureDirectoryMfa(api, providerName, false);
+        const shortnameOff = await addAzureDirectoryUserBySearch(
+          api,
+          providerName,
+          userUpn,
+        );
+        expect(shortnameOff.toLowerCase()).toBe(userEmail.toLowerCase());
+        await enrollDirectoryMfaIfNeeded(api, shortnameOff, providerName);
+        expect(await countPushTotpRows(api, shortnameOff)).toBe(0);
+
+        await dropAzureDirectoryUserCandidates(
+          api,
+          providerName,
+          userEmail,
+          userUpn,
+          shortnameOff,
+        );
+      },
+      180000,
+    );
+
     const skipDeviceReady =
-      !!(userUpn && userEmail) && !!(dummyPassword || userPassword);
+      !!(userUpn && userEmail) && !!userPassword;
     const skipDeviceTest = skipDeviceReady ? test : test.skip;
 
     type SkipDeviceAction = "portal" | "validate";
@@ -354,7 +424,7 @@ describeIf(
       loginPassword: string;
     }> {
       const loginUser = userEmail;
-      const loginPassword = userPassword || dummyPassword;
+      const loginPassword = userPassword;
       await dropAzureDirectoryUserCandidates(
         api,
         providerName,
@@ -375,11 +445,28 @@ describeIf(
       return { loginUser, loginPassword };
     }
 
+    /** Race a promise against a timer; always clearTimeout so Jest can exit. */
+    function raceClearTimeout<T>(
+      p: Promise<T>,
+      ms: number,
+      fallback?: T,
+    ): Promise<T | undefined> {
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => resolve(fallback), ms);
+        Promise.resolve(p)
+          .catch(() => fallback as T)
+          .then((v) => {
+            clearTimeout(timer);
+            resolve(v);
+          });
+      });
+    }
+
     async function cleanupSkipDeviceScenario(): Promise<void> {
       // Prefer probe session so cleanup is not stuck behind an in-flight validate.
       const client = apiProbe || api;
       const race = (p: Promise<any>, ms: number = 5000) =>
-        Promise.race([p, sleep(ms).then(() => undefined)]);
+        raceClearTimeout(p, ms, undefined);
       // Drop cached MFA/device-code requests left by aborted OFF HTTP.
       await race(
         Promise.resolve(
@@ -450,6 +537,7 @@ describeIf(
           loginUser,
           loginPassword,
           skipDeviceCode ? 30000 : offHttpTimeoutMs,
+          INSECURE,
         );
         loginPromise = fired.promise;
         abortLogin = fired.abort;
@@ -480,8 +568,9 @@ describeIf(
       }
 
       // Cap every follow-up lookup at 2s (no step should wait longer).
+      // clearTimeout on win — Promise.race(sleep) leaves dangling timers that block Jest exit.
       const raceMs = (p: Promise<any>, ms: number = 2000, fallback: any = undefined) =>
-        Promise.race([p, sleep(ms).then(() => fallback)]);
+        raceClearTimeout(p, ms, fallback);
 
       const parseStartMs = (raw: any): number => {
         if (raw == null) {

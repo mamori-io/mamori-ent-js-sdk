@@ -56,7 +56,6 @@ export type AzureCredentials = {
   resource: string;
   userEmail: string;
   userUpn: string;
-  dummyPassword: string;
   userPassword: string;
 };
 
@@ -225,7 +224,6 @@ export function azureCredentialsFromEnv(): AzureCredentials {
       envTrim("MAMORI_AZURE_USER_EMAIL") ||
       envTrim("MAMORI_AZUER_USER_EMAIL"),
     userUpn: envTrim("MAMORI_AZURE_USER_UPN"),
-    dummyPassword: envTrim("MAMORI_AZURE_DUMMY_PASSWORD"),
     userPassword: envTrim("MAMORI_AZURE_USER_PASSWORD"),
   };
 }
@@ -361,6 +359,40 @@ export async function updateAzureReplaceDeviceToken(
     "replace_device_token_workflow",
     enabled,
   );
+}
+
+/**
+ * Toggle Azure directory MFA enrollment plan (replace-device gate + PushTOTP options).
+ * enabled=true: replace_device_token_workflow=true and PushTOTP on mfa/portal/resource.
+ * enabled=false: replace_device_token_workflow=false (Azure plan is NONE when replace is off).
+ */
+export async function updateAzureDirectoryMfa(
+  api: MamoriService,
+  providerName: string,
+  enabled: boolean,
+): Promise<void> {
+  const body: Record<string, string> = {
+    name: providerName,
+    type: MFA_PROVIDER.AZURE,
+    replace_device_token_workflow: enabled ? "true" : "false",
+  };
+  if (enabled) {
+    body.mfa_provider = MFA_PROVIDER.PUSHTOTP;
+    body.portal_local_auth_mfa = MFA_PROVIDER.PUSHTOTP;
+    body.resource_access_mfa = MFA_PROVIDER.PUSHTOTP;
+  }
+  const r = await noThrow(api.update_provider(providerName, body));
+  assertOperationOk(
+    "update_provider Azure MFA(" + providerName + ", enabled=" + enabled + ")",
+    r,
+  );
+  await assertProviderOption(
+    api,
+    providerName,
+    "replace_device_token_workflow",
+    enabled ? "true" : "false",
+  );
+  await sleep(PROVIDER_RELOAD_MS);
 }
 
 function alreadyExistsDirectoryUsername(createResult: unknown): string {
