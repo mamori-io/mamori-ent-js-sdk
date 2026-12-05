@@ -47,7 +47,7 @@ describe("event handler getSecret", () => {
 
     test("creates secret, role with REVEAL SECRET, event handler that asserts getSecret value", async () => {
         // 1. Create secret with value TESTVALUE
-        let secret = new io_secret.Secret(io_secret.SECRET_PROTOCOL.GENERIC, secretName)
+        let secret = new io_secret.Secret(io_secret.SECRET_FORMAT.GENERIC, secretName)
             .withSecret(SECRET_VALUE)
             .withUsername("testUser")
             .withHost("10.123.0.100")

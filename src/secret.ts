@@ -12,7 +12,7 @@ import { sqlEscape, prepareFilter } from './utils';
 import { SecretPermission } from './permission';
 import { Tag, assignResourceTag, clearResourceTag } from './tag';
 
-export enum SECRET_PROTOCOL {
+export enum SECRET_FORMAT {
     GENERIC = "",
     RDP = "rdp",
     SSH = "ssh",
@@ -115,7 +115,7 @@ export class Secret implements ISerializable {
 
     id?: string;
     type?: SECRET_TYPE;
-    protocol?: SECRET_PROTOCOL;
+    format?: SECRET_FORMAT;
     secret?: any;
     name: string;
     username?: string;
@@ -167,8 +167,8 @@ export class Secret implements ISerializable {
     /**
      * @param name  Unique Key name
      */
-    public constructor(protocol: SECRET_PROTOCOL, name: string) {
-        this.protocol = protocol;
+    public constructor(format: SECRET_FORMAT, name: string) {
+        this.format = format;
         this.type = SECRET_TYPE.SECRET;
         this.name = name;
         this.hostname = '';

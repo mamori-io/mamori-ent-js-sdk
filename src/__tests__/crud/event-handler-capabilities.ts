@@ -139,7 +139,7 @@ describe("event handler capability denials", () => {
     });
 
     test("deny REVEAL SECRET without handler capability", async () => {
-        let secret = new io_secret.Secret(io_secret.SECRET_PROTOCOL.GENERIC, secretName)
+        let secret = new io_secret.Secret(io_secret.SECRET_FORMAT.GENERIC, secretName)
             .withSecret("TESTVALUE")
             .withUsername("testUser")
             .withHost("10.123.0.100")

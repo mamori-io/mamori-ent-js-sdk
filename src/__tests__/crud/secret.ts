@@ -47,7 +47,7 @@ describe("Secret CRUD tests", () => {
         }
 
         let secretText = "#(*7322323!!!jnsas@^0001";
-        let s = new io_secret.Secret(io_secret.SECRET_PROTOCOL.GENERIC, resourceName)
+        let s = new io_secret.Secret(io_secret.SECRET_FORMAT.GENERIC, resourceName)
             .withSecret(secretText)
             .withUsername("testUser")
             .withHost("10.123.0.100")
@@ -105,7 +105,7 @@ describe("Secret CRUD tests", () => {
     test('secret requestable', async () => {
         let resource = "test_req_secret" + testbatch;
         await io_utils.noThrow(io_secret.Secret.deleteByName(api, resource));
-        let s = new io_secret.Secret(io_secret.SECRET_PROTOCOL.GENERIC, resource)
+        let s = new io_secret.Secret(io_secret.SECRET_FORMAT.GENERIC, resource)
             .withSecret("#(*7322323!!!jnsas@^0001")
             .withUsername("testUser")
             .withHost("10.123.0.100")
@@ -152,7 +152,7 @@ describe("Secret CRUD tests", () => {
         await io_utils.noThrow(io_secret.Secret.deleteByName(api, part2));
         await io_utils.noThrow(io_secret.Secret.deleteByName(api, multiSecret));
 
-        let p1 = new io_secret.Secret(io_secret.SECRET_PROTOCOL.GENERIC, part1)
+        let p1 = new io_secret.Secret(io_secret.SECRET_FORMAT.GENERIC, part1)
             .withSecret("11111")
             .withUsername("testUser")
             .withHost("10.123.0.100")
@@ -160,7 +160,7 @@ describe("Secret CRUD tests", () => {
         let r1 = await io_utils.noThrow(p1.create(api));
         expect(r1.status).toBe('OK');
 
-        let p2 = new io_secret.Secret(io_secret.SECRET_PROTOCOL.GENERIC, part2)
+        let p2 = new io_secret.Secret(io_secret.SECRET_FORMAT.GENERIC, part2)
             .withSecret("2224")
             .withUsername("testUser")
             .withHost("10.123.0.100")
@@ -168,7 +168,7 @@ describe("Secret CRUD tests", () => {
         let r2 = await io_utils.noThrow(p2.create(api));
         expect(r2.status).toBe('OK');
 
-        let sec = new io_secret.Secret(io_secret.SECRET_PROTOCOL.GENERIC, multiSecret)
+        let sec = new io_secret.Secret(io_secret.SECRET_FORMAT.GENERIC, multiSecret)
             .withType(io_secret.SECRET_TYPE.MULTI_SECRET)
             .withSecret([part1, part2]);
         let r3 = await io_utils.noThrow(sec.create(api));
@@ -188,7 +188,7 @@ describe("Secret CRUD tests", () => {
         await io_utils.ignoreError(io_secret.Secret.deleteByName(api, slashName));
 
         const secretText = "slash-secret-value-" + testbatch;
-        const s = new io_secret.Secret(io_secret.SECRET_PROTOCOL.GENERIC, slashName)
+        const s = new io_secret.Secret(io_secret.SECRET_FORMAT.GENERIC, slashName)
             .withSecret(secretText)
             .withUsername("testUser")
             .withHost("10.123.0.102")
@@ -247,7 +247,7 @@ describe("Secret CRUD tests", () => {
         await io_utils.ignoreError(io_secret.Secret.deleteByName(api, name));
 
         const secretText = 'mamori-local-' + testbatch;
-        const s = new io_secret.Secret(io_secret.SECRET_PROTOCOL.GENERIC, name)
+        const s = new io_secret.Secret(io_secret.SECRET_FORMAT.GENERIC, name)
             .withMamoriVault()
             .withSecret(secretText)
             .withDescription('local mamori vault regression');
@@ -309,7 +309,7 @@ describe("Secret CRUD tests", () => {
         const name = 'test_secret_openbao_ref_' + testbatch;
         await io_utils.ignoreError(io_secret.Secret.deleteByName(api, name));
 
-        const s = new io_secret.Secret(io_secret.SECRET_PROTOCOL.GENERIC, name)
+        const s = new io_secret.Secret(io_secret.SECRET_FORMAT.GENERIC, name)
             .withVault(vaultId, vaultPath, 'ok')
             .withDescription('openbao vault-backed secret');
         const created = await io_utils.noThrow(s.create(api));
@@ -348,7 +348,7 @@ describe("Secret CRUD tests", () => {
             await io_utils.ignoreError(existingTag.delete(api));
         }
 
-        const secret = new io_secret.Secret(io_secret.SECRET_PROTOCOL.GENERIC, secretName)
+        const secret = new io_secret.Secret(io_secret.SECRET_FORMAT.GENERIC, secretName)
             .withSecret('#tag-test-secret#')
             .withUsername('testUser')
             .withHost('10.123.0.101')

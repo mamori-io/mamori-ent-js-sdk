@@ -221,7 +221,7 @@ export async function createRestoreUserFixture(
   expect(ipGrant.errors).toBe(false);
   fixture.expectedPermissions.push({ type: "IP USAGE", key: ipName });
 
-  const secret = new io_secret.Secret(io_secret.SECRET_PROTOCOL.RDP, secretName)
+  const secret = new io_secret.Secret(io_secret.SECRET_FORMAT.RDP, secretName)
     .withSecret("secret")
     .withUsername("uname")
     .withHost("10.100.100.100")

@@ -21,7 +21,7 @@ async function example() {
     ///////////////
     //CONFIGURE IT
     let secretText = "#(*7322323!!!jnsas@^0001";
-    let s = new io_secret.Secret(io_secret.SECRET_PROTOCOL.GENERIC, resourceName)
+    let s = new io_secret.Secret(io_secret.SECRET_FORMAT.GENERIC, resourceName)
         .withSecret(secretText)
         .withUsername("testUser")
         .withHost("10.123.0.100")

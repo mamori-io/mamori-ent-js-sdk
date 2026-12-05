@@ -33,14 +33,14 @@ describe("secret permission tests", () => {
             fail(io_utils.handleAPIException(e));
         })
 
-        let newS = new io_secret.Secret(io_secret.SECRET_PROTOCOL.RDP, resource)
+        let newS = new io_secret.Secret(io_secret.SECRET_FORMAT.RDP, resource)
 	    .withSecret("secret")
             .withUsername("uname")
             .withHost("10.100.100.100")
             .withDescription("Udesc");
         await io_utils.ignoreError(newS.create(api));
 
-        let newCapS = new io_secret.Secret(io_secret.SECRET_PROTOCOL.RDP, "CAPS" + resource)
+        let newCapS = new io_secret.Secret(io_secret.SECRET_FORMAT.RDP, "CAPS" + resource)
 	    .withSecret("secret")
             .withUsername("uname")
             .withHost("10.100.100.100")
