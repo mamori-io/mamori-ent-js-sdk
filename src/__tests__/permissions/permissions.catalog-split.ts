@@ -8,30 +8,6 @@ import {
     testbatch,
     DEFAULT_GRANTEE_PASSWORD,
 } from '../../__utility__/access-manage-test-helper';
-import * as fs from 'fs';
-
-// #region agent log
-const DEBUG_LOG = '/vagrant/dm/.cursor/debug-a9b705.log';
-function agentLog(hypothesisId: string, location: string, message: string, data: any) {
-    const payload = {
-        sessionId: 'a9b705',
-        runId: process.env.DEBUG_RUN_ID || 'post-fix',
-        hypothesisId,
-        location,
-        message,
-        data,
-        timestamp: Date.now(),
-    };
-    try {
-        fs.appendFileSync(DEBUG_LOG, JSON.stringify(payload) + '\n');
-    } catch (_e) { /* ignore */ }
-    fetch('http://localhost:7717/ingest/d9613878-9a76-46e3-9c79-0350bdc432a9', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': 'a9b705' },
-        body: JSON.stringify(payload),
-    }).catch(() => {});
-}
-// #endregion
 
 /**
  * MAMORI SECURITY CATALOG: read-only view of users, roles, grants, authentication,
@@ -129,33 +105,7 @@ describe("catalog permission split", () => {
                 expect(resource[view]).toBe(adminResource[view]);
             }
 
-            // #region agent log
-            let security: { [view: string]: number } = {};
-            for (const view of SECURITY_VIEWS) {
-                try {
-                    security[view] = await viewCount(client, view);
-                    agentLog('H7', 'permissions.catalog-split.ts:catalog-identity-ok', 'catalogOnly identity view ok', {
-                        view,
-                        count: security[view],
-                        adminCount: adminSecurity[view],
-                    });
-                } catch (err: any) {
-                    agentLog('H7', 'permissions.catalog-split.ts:catalog-identity-fail', 'catalogOnly identity view failed', {
-                        view,
-                        adminCount: adminSecurity[view],
-                        error: String(err && err.message ? err.message : err).slice(0, 500),
-                    });
-                    throw err;
-                }
-            }
-            agentLog('H7', 'permissions.catalog-split.ts:catalog-identity', 'catalogOnly vs admin identity counts', {
-                adminSecurity,
-                catalogSecurity: security,
-                usersEqual: security['USERS'] === adminSecurity['USERS'],
-                allUsersEqual: security['ALL_USERS'] === adminSecurity['ALL_USERS'],
-                catalogUser: catalogOnly,
-            });
-            // #endregion
+            let security = await counts(client, SECURITY_VIEWS);
             // admin and the three test users exist, a user without the security catalog sees only itself
             expect(adminSecurity["USERS"]).toBeGreaterThan(1);
             for (const view of SECURITY_VIEWS) {
@@ -174,36 +124,7 @@ describe("catalog permission split", () => {
                 expect(security[view]).toBe(adminSecurity[view]);
             }
 
-            // #region agent log
-            let privRows = await io_utils.noThrow(client.select(
-                "select permissiontype, key_name from SYS.PERMISSIONS where lower(grantee)=lower('" + securityOnly + "')"));
-            agentLog('H4', 'permissions.catalog-split.ts:security-privs', 'securityOnly stored permissions', {
-                types: Array.isArray(privRows)
-                    ? privRows.map((r: any) => ({
-                        type: String(rowField(r, 'permissiontype') || '').toUpperCase(),
-                        key: rowField(r, 'key_name'),
-                    }))
-                    : privRows,
-            });
-            let resource: { [view: string]: number } = {};
-            for (const view of RESOURCE_VIEWS) {
-                try {
-                    resource[view] = await viewCount(client, view);
-                    agentLog('H3', 'permissions.catalog-split.ts:security-resource', 'securityOnly resource view ok', {
-                        view,
-                        count: resource[view],
-                        adminCount: adminResource[view],
-                    });
-                } catch (err: any) {
-                    agentLog('H3', 'permissions.catalog-split.ts:security-resource-fail', 'securityOnly resource view failed', {
-                        view,
-                        adminCount: adminResource[view],
-                        error: String(err && err.message ? err.message : err).slice(0, 500),
-                    });
-                    throw err;
-                }
-            }
-            // #endregion
+            let resource = await counts(client, RESOURCE_VIEWS);
             for (const view of RESOURCE_VIEWS) {
                 // a user with no grants of its own sees nothing in these views
                 if (adminResource[view] > 0 && !(resource[view] < adminResource[view])) {

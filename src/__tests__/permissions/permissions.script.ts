@@ -1,15 +1,52 @@
-import { MamoriService, io_https, io_utils, io_script, io_script_flow, io_permission, io_requestable_resource, io_role } from '../../api';
+import { MamoriService, io_https, io_utils, io_script, io_script_flow, io_permission, io_requestable_resource, io_role, io_datasource } from '../../api';
 import { TIME_UNIT } from '../../permission';
 import * as helper from '../../__utility__/test-helper';
 import '../../__utility__/jest/error_matcher';
+import * as fs from 'fs';
 
 const testbatch = process.env.MAMORI_TEST_BATCH || '';
 const host = process.env.MAMORI_SERVER || '';
 const username = process.env.MAMORI_USERNAME || '';
 const password = process.env.MAMORI_PASSWORD || '';
-const pgDatasource = process.env.MAMORI_PG_DATASOURCE || '';
+const dbUsername = process.env.MAMORI_DB_USERNAME || 'postgres';
+const dbPassword = process.env.MAMORI_DB_PASSWORD || '';
+const dbHost = process.env.MAMORI_DB_HOST || 'localhost';
+const dbPort = process.env.MAMORI_DB_PORT || '54321';
+const dbName = process.env.MAMORI_DB_NAME || 'mamorisys';
 
 const INSECURE = new io_https.Agent({ rejectUnauthorized: false });
+const sqlCatalogTest = dbPassword ? test : test.skip;
+
+// #region agent log
+const DEBUG_LOG = '/vagrant/dm/.cursor/debug-a9b705.log';
+function agentLog(hypothesisId: string, location: string, message: string, data: any) {
+  const payload = {
+    sessionId: 'a9b705',
+    runId: process.env.DEBUG_RUN_ID || 'script-fail',
+    hypothesisId,
+    location,
+    message,
+    data,
+    timestamp: Date.now(),
+  };
+  try {
+    fs.appendFileSync(DEBUG_LOG, JSON.stringify(payload) + '\n');
+  } catch (_e) { /* ignore */ }
+  fetch('http://localhost:7717/ingest/d9613878-9a76-46e3-9c79-0350bdc432a9', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': 'a9b705' },
+    body: JSON.stringify(payload),
+  }).catch(() => {});
+}
+function errInfo(err: any): any {
+  return {
+    message: String(err && err.message ? err.message : err).slice(0, 300),
+    status: err && err.response ? err.response.status : undefined,
+    url: err && err.config ? err.config.url : undefined,
+    baseURL: err && err.config ? err.config.baseURL : undefined,
+  };
+}
+// #endregion
 
 function addSshLoginSql(name: string): string {
   return (
@@ -29,56 +66,141 @@ describe('script execute permission tests', () => {
   const flowScript = 'test_script_flow_perm_s_' + testbatch;
   const grantee = 'test_script_user_' + testbatch;
   const granteepw = "J{J'vpKsn3213W6(6A,4_vdQ'}D";
+  const sqlDsName = 'test_script_perm_ds_' + testbatch;
 
   beforeAll(async () => {
-    api = new MamoriService(host, INSECURE);
-    await api.login(username, password);
-    await cleanup();
-
-    await io_utils.ignoreError(api.delete_user(grantee));
-    await api.create_user({
-      username: grantee,
-      password: granteepw,
-      fullname: grantee,
-      identified_by: 'password',
-      email: 'test@test.test',
+    // #region agent log
+    agentLog('H1', 'permissions.script.ts:beforeAll', 'env probe', {
+      hasHost: !!host,
+      hostPrefix: String(host).slice(0, 40),
+      hasUser: !!username,
+      hasPassword: !!password,
+      hasDbPassword: !!dbPassword,
+      dbHost,
+      dbPort,
+      testbatch,
+      hasLocalEnvFile: fs.existsSync(__dirname + '/../../../.local_env.json'),
     });
-
-    const script = new io_script.Script(scriptName, 'MAMORI', '')
-      .withBody('parameters.out.set("ok", "yes-" + parameters.in.get("x"));')
-      .withParameters([
-        { name: 'x', direction: 'in', type: 'string', default: 'a' },
-        { name: 'ok', direction: 'out', type: 'string' },
-      ]);
-    expect(await io_utils.noThrow(script.create(api))).toSucceed();
-
-    const s2 = new io_script.Script(flowScript, 'MAMORI', '')
-      .withBody('parameters.out.set("ok", "flow");')
-      .withParameters([{ name: 'ok', direction: 'out', type: 'string' }]);
-    expect(await io_utils.noThrow(s2.create(api))).toSucceed();
-
-    // Hub requireStepId: each step needs a canvas/block id (same shape as CRUD script-flow tests)
-    const flowStepId = 'flow_perm_b1_' + testbatch;
-    const flow = new io_script_flow.ScriptFlow(flowName, [
-      { id: flowStepId, script: flowScript, mappings: {} },
-    ]);
-    expect(await io_utils.noThrow(flow.create(api))).toSucceed();
-
-    if (pgDatasource) {
-      const sqlScript = new io_script.Script(sqlScriptName, 'SQL', 'select 1 as n')
-        .withTarget('SQL', pgDatasource)
-        .withParameters([{ name: 'n', direction: 'out', type: 'number' }]);
-      expect(await io_utils.noThrow(sqlScript.create(api))).toSucceed();
+    // #endregion
+    try {
+      api = new MamoriService(host, INSECURE);
+      await api.login(username, password);
+      // #region agent log
+      agentLog('H2', 'permissions.script.ts:beforeAll', 'admin login ok', { hostPrefix: String(host).slice(0, 40) });
+      // #endregion
+    } catch (err: any) {
+      // #region agent log
+      agentLog('H2', 'permissions.script.ts:beforeAll', 'admin login failed', errInfo(err));
+      // #endregion
+      throw err;
     }
 
-    await io_utils.ignoreError(api.select("call delete_ssh_login('" + sshLogin + "')"));
-    const made = await io_utils.noThrow(api.select(addSshLoginSql(sshLogin)));
-    expect(made.errors).not.toBe(true);
-    const sshScript = new io_script.Script(sshScriptName, 'SSH', 'echo ok')
-      .withTarget('SSH', sshLogin)
-      .withKickoffCmd('/bin/bash -s')
-      .withParameters([]);
-    expect(await io_utils.noThrow(sshScript.create(api))).toSucceed();
+    try {
+      await cleanup();
+      await io_utils.ignoreError(api.delete_user(grantee));
+      await api.create_user({
+        username: grantee,
+        password: granteepw,
+        fullname: grantee,
+        identified_by: 'password',
+        email: 'test@test.test',
+      });
+      // #region agent log
+      agentLog('H3', 'permissions.script.ts:beforeAll', 'grantee user created', { grantee });
+      // #endregion
+    } catch (err: any) {
+      // #region agent log
+      agentLog('H3', 'permissions.script.ts:beforeAll', 'user setup failed', errInfo(err));
+      // #endregion
+      throw err;
+    }
+
+    try {
+      const script = new io_script.Script(scriptName, 'MAMORI', '')
+        .withBody('parameters.out.set("ok", "yes-" + parameters.in.get("x"));')
+        .withParameters([
+          { name: 'x', direction: 'in', type: 'string', default: 'a' },
+          { name: 'ok', direction: 'out', type: 'string' },
+        ]);
+      expect(await io_utils.noThrow(script.create(api))).toSucceed();
+
+      const s2 = new io_script.Script(flowScript, 'MAMORI', '')
+        .withBody('parameters.out.set("ok", "flow");')
+        .withParameters([{ name: 'ok', direction: 'out', type: 'string' }]);
+      expect(await io_utils.noThrow(s2.create(api))).toSucceed();
+
+      // Hub requireStepId: each step needs a canvas/block id (same shape as CRUD script-flow tests)
+      const flowStepId = 'flow_perm_b1_' + testbatch;
+      const flow = new io_script_flow.ScriptFlow(flowName, [
+        { id: flowStepId, script: flowScript, mappings: {} },
+      ]);
+      expect(await io_utils.noThrow(flow.create(api))).toSucceed();
+      // #region agent log
+      agentLog('H3', 'permissions.script.ts:beforeAll', 'script/flow fixtures created', {
+        scriptName,
+        flowName,
+      });
+      // #endregion
+    } catch (err: any) {
+      // #region agent log
+      agentLog('H3', 'permissions.script.ts:beforeAll', 'script/flow create failed', errInfo(err));
+      // #endregion
+      throw err;
+    }
+
+    // Self-contained SQL fixture (same pattern as crud/db-credential + datasource.addCredential).
+    // Skipped at test registration when MAMORI_DB_PASSWORD is unset — never silently pass.
+    if (dbPassword) {
+      try {
+        const ds = new io_datasource.Datasource(sqlDsName);
+        await io_utils.ignoreError(ds.delete(api));
+        ds.ofType('POSTGRESQL', 'postgres')
+          .at(dbHost, Number(dbPort))
+          .withCredentials(dbUsername, dbPassword)
+          .withDatabase(dbName)
+          .withConnectionProperties('allowEncodingChanges=true;defaultNchar=true');
+        expect(await io_utils.noThrow(ds.create(api))).toSucceed();
+        expect(
+          await io_utils.noThrow(ds.addCredential(api, username, dbUsername, dbPassword)),
+        ).toSucceed();
+
+        const sqlScript = new io_script.Script(sqlScriptName, 'SQL', 'select 1 as n')
+          .withTarget('SQL', sqlDsName)
+          .withRunAs(username)
+          .withParameters([{ name: 'n', direction: 'out', type: 'number' }]);
+        expect(await io_utils.noThrow(sqlScript.create(api))).toSucceed();
+        // #region agent log
+        agentLog('H5', 'permissions.script.ts:beforeAll', 'owned SQL DS+script fixture created', {
+          sqlDsName,
+          sqlScriptName,
+        });
+        // #endregion
+      } catch (err: any) {
+        // #region agent log
+        agentLog('H5', 'permissions.script.ts:beforeAll', 'owned SQL fixture failed', errInfo(err));
+        // #endregion
+        throw err;
+      }
+    }
+
+    try {
+      await io_utils.ignoreError(api.select("call delete_ssh_login('" + sshLogin + "')"));
+      const made = await io_utils.noThrow(api.select(addSshLoginSql(sshLogin)));
+      expect(made.errors).not.toBe(true);
+      const sshScript = new io_script.Script(sshScriptName, 'SSH', 'echo ok')
+        .withTarget('SSH', sshLogin)
+        .withKickoffCmd('/bin/bash -s')
+        .withParameters([]);
+      expect(await io_utils.noThrow(sshScript.create(api))).toSucceed();
+      // #region agent log
+      agentLog('H4', 'permissions.script.ts:beforeAll', 'ssh login+script created', { sshLogin });
+      // #endregion
+    } catch (err: any) {
+      // #region agent log
+      agentLog('H4', 'permissions.script.ts:beforeAll', 'ssh fixture failed', errInfo(err));
+      // #endregion
+      throw err;
+    }
   });
 
   afterAll(async () => {
@@ -99,6 +221,7 @@ describe('script execute permission tests', () => {
       }
     }
     await io_utils.ignoreError(api.select("call delete_ssh_login('" + sshLogin + "')"));
+    await io_utils.ignoreError(new io_datasource.Datasource(sqlDsName).delete(api));
   }
 
   async function assertGrantListRevoke(resourceName: string): Promise<void> {
@@ -255,12 +378,9 @@ describe('script execute permission tests', () => {
     await io_utils.ignoreError(new io_role.Role(endorsementRole).delete(api));
   });
 
-  (pgDatasource ? test : test.skip)(
-    'grant EXECUTE SCRIPT on SQL script — catalog visibility',
-    async () => {
-      await assertGrantListRevoke(sqlScriptName);
-    },
-  );
+  sqlCatalogTest('grant EXECUTE SCRIPT on SQL script — catalog visibility', async () => {
+    await assertGrantListRevoke(sqlScriptName);
+  });
 
   test('grant EXECUTE SCRIPT on SSH script — catalog visibility', async () => {
     await assertGrantListRevoke(sshScriptName);
