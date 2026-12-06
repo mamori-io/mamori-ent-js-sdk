@@ -1,20 +1,19 @@
 import { MamoriService } from '../../api';
-import * as https from 'https';
+import {
+    DEFAULT_GRANTEE_PASSWORD,
+    adminLogin,
+    createGranteeUser,
+    createTestRole,
+    deleteGranteeUser,
+    testbatch,
+} from '../../__utility__/access-manage-test-helper';
 import { IPResourcePermission, TIME_UNIT } from '../../permission';
-import { addFilterToDxGridOptions, FILTER_OPERATION, handleAPIException, ignoreError, noThrow } from '../../utils';
-import { Role } from '../../role';
+import { addFilterToDxGridOptions, FILTER_OPERATION, ignoreError, noThrow } from '../../utils';
 import { WireGuardPeer } from '../../wireguard-peer';
 import { assert } from 'console';
 import { IpResource } from '../../ip-resource';
 import { DBHelper } from '../../__utility__/test-helper';
 
-
-
-const testbatch = process.env.MAMORI_TEST_BATCH || '';
-const host = process.env.MAMORI_SERVER || '';
-const username = process.env.MAMORI_USERNAME || '';
-const password = process.env.MAMORI_PASSWORD || '';
-const INSECURE = new https.Agent({ rejectUnauthorized: false });
 
 describe("ip resource permission tests", () => {
 
@@ -22,23 +21,12 @@ describe("ip resource permission tests", () => {
     let resource = "web.access-" + testbatch;
     let permType = "IP USAGE";
     let grantee = "test_apiuser_ip." + testbatch;
-    let granteepw = "J{J'vpKsn3213W6(6A,4_vdQ'}D"
+    let granteepw = DEFAULT_GRANTEE_PASSWORD;
 
     beforeAll(async () => {
-        //console.log("login %s %s", host, username);
-        api = new MamoriService(host, INSECURE);
-        await api.login(username, password);
+        api = await adminLogin();
         //create the user
-        await ignoreError(api.delete_user(grantee));
-        let result = await api.create_user({
-            username: grantee,
-            password: granteepw,
-            fullname: grantee,
-            identified_by: "password",
-            email: "test@test.test"
-        }).catch(e => {
-            fail(handleAPIException(e));
-        })
+        await createGranteeUser(api, grantee, granteepw);
 
         //Create the IP Resource
         let cidr = "10.0.0.0/16";
@@ -48,7 +36,7 @@ describe("ip resource permission tests", () => {
 
     afterAll(async () => {
         await ignoreError(new IpResource(resource).delete(api));
-        await api.delete_user(grantee);
+        await deleteGranteeUser(api, grantee);
         await api.logout();
 
     });
@@ -203,10 +191,7 @@ describe("ip resource permission tests", () => {
         let pPublicKey = r6.data[0].public_key;
         //
         let roleName = "test_permission_ip_." + testbatch;
-        let role = new Role(roleName);
-        await ignoreError(role.delete(api));
-        let x = await noThrow(role.create(api));
-        expect(x.error).toBe(false);
+        let role = await createTestRole(api, roleName);
 
         //
         // GRANT

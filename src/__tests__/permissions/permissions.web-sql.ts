@@ -2,6 +2,7 @@ import { MamoriService, io_utils } from '../../api';
 import {
     adminLogin,
     createGranteeUser,
+    deleteGranteeUser,
     grantRevokeListManage,
     rowField,
     testbatch,
@@ -50,7 +51,7 @@ describe("web sql manage permissions", () => {
 
     afterAll(async () => {
         await io_utils.ignoreError(api.select("revoke manage web sql from " + grantee));
-        await io_utils.ignoreError(api.delete_user(grantee));
+        await deleteGranteeUser(api, grantee);
         await api.logout();
     });
 

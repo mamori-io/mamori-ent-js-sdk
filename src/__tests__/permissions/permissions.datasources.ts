@@ -3,6 +3,7 @@ import {
     adminLogin,
     assertAdminPermissionGrant,
     createGranteeUser,
+    deleteGranteeUser,
     grantListManageOn,
     grantRevokeListManage,
     loginAs,
@@ -53,7 +54,7 @@ describe("datasource list and manage permissions", () => {
     afterAll(async () => {
         await io_utils.ignoreError(api.select("drop datasource " + fixture));
         await io_utils.ignoreError(api.select("drop datasource " + created));
-        await io_utils.ignoreError(api.delete_user(grantee));
+        await deleteGranteeUser(api, grantee);
         await api.logout();
     });
 

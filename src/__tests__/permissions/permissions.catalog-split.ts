@@ -3,6 +3,7 @@ import { MamoriPermission, MAMORI_PERMISSION } from '../../permission';
 import {
     adminLogin,
     createGranteeUser,
+    deleteGranteeUser,
     loginAs,
     rowField,
     testbatch,
@@ -84,7 +85,7 @@ describe("catalog permission split", () => {
         for (const user of [securityOnly, catalogOnly, both]) {
             await io_utils.ignoreError(api.select("revoke mamori catalog from " + user));
             await io_utils.ignoreError(api.select("revoke mamori security catalog from " + user));
-            await io_utils.ignoreError(api.delete_user(user));
+            await deleteGranteeUser(api, user);
         }
         await api.logout();
     });

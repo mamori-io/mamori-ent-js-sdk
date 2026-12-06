@@ -1,7 +1,10 @@
-import { MamoriService, io_https, io_utils } from "../api";
+import { MamoriService, io_https, io_utils, io_role } from "../api";
 import "./jest/error_matcher";
 
-/** Shared env / agent wiring for LIST/MANAGE permission suites. */
+/**
+ * Shared fixture helpers for SDK tests (admin session, grantee users, roles).
+ * Prefer these over inlining create_user / Role delete+create in suite beforeAll.
+ */
 export const testbatch = process.env.MAMORI_TEST_BATCH || "";
 export const host =
   process.env.MAMORI_LOCAL_SERVER || process.env.MAMORI_SERVER || "";
@@ -92,6 +95,36 @@ export async function loginAs(
   const login = await io_utils.noThrow(client.login(user, userPassword));
   expect(login.username).toBe(user);
   return client;
+}
+
+export async function deleteGranteeUser(
+  api: MamoriService,
+  grantee: string,
+): Promise<void> {
+  await io_utils.ignoreError(api.delete_user(grantee));
+}
+
+/**
+ * Delete (ignore) then create a role fixture. Returns the Role instance.
+ */
+export async function createTestRole(
+  api: MamoriService,
+  roleName: string,
+  opts?: { cascade?: boolean },
+): Promise<io_role.Role> {
+  const role = new io_role.Role(roleName);
+  await io_utils.ignoreError(role.delete(api, !!(opts && opts.cascade)));
+  const created = await io_utils.noThrow(role.create(api));
+  expect(created).toSucceed();
+  return role;
+}
+
+export async function deleteTestRole(
+  api: MamoriService,
+  roleName: string,
+  cascade: boolean = false,
+): Promise<void> {
+  await io_utils.ignoreError(new io_role.Role(roleName).delete(api, cascade));
 }
 
 /** Quote an ADMIN ON object name (* stays unquoted; other names are double-quoted). */

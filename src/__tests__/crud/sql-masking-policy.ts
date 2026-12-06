@@ -1,33 +1,36 @@
 import { MamoriService } from '../../api';
-import * as https from 'https';
 import { SQLMaskingPolicy } from '../../sql-masking-policy';
 import { Role } from '../../role';
 import { User } from '../../user';
 import { DatasourcePermission, DB_PERMISSION, MamoriPermission, MAMORI_PERMISSION, PolicyPermission } from '../../permission';
-import { handleAPIException, noThrow, ignoreError, FILTER_OPERATION } from '../../utils';
-import { Datasource } from '../../datasource';
+import { noThrow, ignoreError, FILTER_OPERATION } from '../../utils';
+import {
+    adminLogin,
+    createTestRole,
+    deleteGranteeUser,
+    deleteTestRole,
+    loginAs,
+    testbatch,
+} from '../../__utility__/access-manage-test-helper';
+import {
+    createPostgresDatasource,
+    addDsCredential,
+    deleteDatasource,
+    waitForDatasourceReady,
+} from '../../__utility__/ds';
 import { ServerSession } from '../../server-session';
 import '../../__utility__/jest/error_matcher'
 
-const testbatch = process.env.MAMORI_TEST_BATCH || '';
-const host = process.env.MAMORI_SERVER || '';
-const username = process.env.MAMORI_USERNAME || '';
-const password = process.env.MAMORI_PASSWORD || '';
 const dbPassword = process.env.MAMORI_DB_PASSWORD || '';
-const dbHost = process.env.MAMORI_DB_HOST || 'localhost';
-const dbPort = process.env.MAMORI_DB_PORT || '54321';
 //const oracle_ds = process.env.MAMORI_ORACLE_DATASOURCE || '';
 //const sqlserver_ds = process.env.MAMORI_SQLSERVER_DATASOURCE || '';
 //let oratest = oracle_ds ? test : test.skip;
 //let sstest = sqlserver_ds ? test : test.skip;
 
-const INSECURE = new https.Agent({ rejectUnauthorized: false });
-
 describe("sql-masking-policy crud tests", () => {
 
     let api: MamoriService;
     let dsName = "test_mask008ds" + testbatch;
-    let ds: Datasource | null = null;
     let testRole = "test_sql_masking_user_role" + testbatch;
     let grantee = "test_sql-masking_user." + testbatch;
     let granteepw = "J{J'vpKs!$nas!23(6A,4!98712_vdQ'}D"
@@ -36,9 +39,7 @@ describe("sql-masking-policy crud tests", () => {
 
 
     beforeAll(async () => {
-        //console.log("login %s %s", host, username);
-        api = new MamoriService(host, INSECURE);
-        await api.login(username, password);
+        api = await adminLogin();
 
         //Admin user
         let adminU = new User(admin).withEmail("usertest@ace.com").withFullName("Policy User");
@@ -58,22 +59,12 @@ describe("sql-masking-policy crud tests", () => {
 
 
         if (dbPassword) {
-            let ds = new Datasource(dsName);
-            ds.ofType("POSTGRESQL", 'postgres')
-                .at(dbHost, Number(dbPort))
-                .withCredentials('postgres', dbPassword)
-                .withDatabase('postgres')
-                .withConnectionProperties('allowEncodingChanges=true;defaultNchar=true');
-            await ignoreError(ds.delete(api));
-            let res = await noThrow(ds.create(api));
-            expect(res).toSucceed();
+            let ds = await createPostgresDatasource(api, dsName, { username: 'postgres', database: 'postgres' });
+            await waitForDatasourceReady(api, dsName);
             //Make a role
-            let role = new Role(testRole);
-            await ignoreError(role.delete(api));
-            await ignoreError(role.create(api));
+            let role = await createTestRole(api, testRole);
             //Grant credential
-            let ccred = await noThrow(ds.addCredential(api, testRole, 'postgres', dbPassword));
-            expect(ccred).toSucceed();
+            await addDsCredential(api, ds, testRole, { username: 'postgres', password: dbPassword });
             //grant role to user
             let r2 = await noThrow(role.grantTo(api, admin, false));
             expect(r2).toSucceed();
@@ -103,12 +94,10 @@ describe("sql-masking-policy crud tests", () => {
     });
 
     afterAll(async () => {
-        await api.delete_user(admin);
-        await api.delete_user(grantee);
-        await ignoreError(new Role(testRole).delete(api));
-        if (ds) {
-            await ignoreError(ds.delete(api));
-        }
+        await deleteGranteeUser(api, admin);
+        await deleteGranteeUser(api, grantee);
+        await deleteTestRole(api, testRole);
+        await deleteDatasource(api, dsName);
         await api.logout();
     });
 
@@ -158,13 +147,11 @@ describe("sql-masking-policy crud tests", () => {
 
     test.skip('masking policy 002', async () => {
         if (dbPassword) {
-            let apiAsAdmin = new MamoriService(host, INSECURE);
-            await apiAsAdmin.login(admin, adminpw);
+            let apiAsAdmin = await loginAs(admin, adminpw);
             let x = await noThrow(ServerSession.setPassthrough(apiAsAdmin, dsName));
             expect(x).toSucceed();
 
-            let apiAsAPIUser = new MamoriService(host, INSECURE);
-            await apiAsAPIUser.login(grantee, granteepw);
+            let apiAsAPIUser = await loginAs(grantee, granteepw);
             let x2 = await noThrow(ServerSession.setPassthrough(apiAsAPIUser, dsName));
             expect(x2).toSucceed();
             let schemaName = 'testschema' + testbatch;

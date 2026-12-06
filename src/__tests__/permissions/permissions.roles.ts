@@ -2,6 +2,7 @@ import { MamoriService, io_utils } from '../../api';
 import {
     adminLogin,
     createGranteeUser,
+    deleteGranteeUser,
     grantRevokeListManage,
     loginAs,
     namesOf,
@@ -28,7 +29,7 @@ describe("role list and manage permissions", () => {
 
     afterAll(async () => {
         await io_utils.ignoreError(api.select("drop role " + created));
-        await io_utils.ignoreError(api.delete_user(grantee));
+        await deleteGranteeUser(api, grantee);
         await api.logout();
     });
 

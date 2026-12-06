@@ -1,41 +1,30 @@
 import { MamoriService } from '../../api';
-import { io_https, io_utils, io_secret, io_requestable_resource, io_role, io_tag } from '../../api';
+import { io_utils, io_secret, io_requestable_resource, io_role, io_tag } from '../../api';
 import * as helper from '../../__utility__/test-helper';
+import {
+    adminLogin,
+    createGranteeUser,
+    deleteGranteeUser,
+    testbatch,
+    username,
+    DEFAULT_GRANTEE_PASSWORD,
+} from '../../__utility__/access-manage-test-helper';
 import '../../__utility__/jest/error_matcher';
-
-const testbatch = process.env.MAMORI_TEST_BATCH || '';
-const host = process.env.MAMORI_SERVER || '';
-const username = process.env.MAMORI_USERNAME || '';
-const password = process.env.MAMORI_PASSWORD || '';
-
-const INSECURE = new io_https.Agent({ rejectUnauthorized: false });
 
 describe("Secret CRUD tests", () => {
 
     let api: MamoriService;
     let resourceName: string = "test_Secret_aa_" + testbatch;
     let grantee = "test_apiuser_secret" + testbatch;
-    let granteepw = "J{J'vpKs!$nW6(6A,4!3#$4#12_vdQ'}D";
+    let granteepw = DEFAULT_GRANTEE_PASSWORD;
 
     beforeAll(async () => {
-        // console.log("login %s %s", host, username);
-        api = new MamoriService(host, INSECURE);
-        await api.login(username, password);
-
-        await io_utils.ignoreError(api.delete_user(grantee));
-        await api.create_user({
-            username: grantee,
-            password: granteepw,
-            fullname: grantee,
-            identified_by: "password",
-            email: "test@test.test"
-        }).catch(e => {
-            fail(io_utils.handleAPIException(e));
-        })
+        api = await adminLogin();
+        await createGranteeUser(api, grantee, granteepw);
     });
 
     afterAll(async () => {
-        await api.delete_user(grantee);
+        await deleteGranteeUser(api, grantee);
         await api.logout();
     });
 

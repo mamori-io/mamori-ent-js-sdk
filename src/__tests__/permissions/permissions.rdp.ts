@@ -2,6 +2,7 @@ import { MamoriService, io_utils } from '../../api';
 import {
     adminLogin,
     createGranteeUser,
+    deleteGranteeUser,
     grantRevokeListManage,
     loginAs,
     namesOf,
@@ -63,7 +64,7 @@ describe("remote desktop list and manage permissions", () => {
     afterAll(async () => {
         await io_utils.ignoreError(api.select("call delete_remote_desktop('" + fixture + "')"));
         await io_utils.ignoreError(api.select("call delete_remote_desktop('" + created + "')"));
-        await io_utils.ignoreError(api.delete_user(grantee));
+        await deleteGranteeUser(api, grantee);
         await api.logout();
     });
 

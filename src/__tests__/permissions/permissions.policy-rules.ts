@@ -2,6 +2,7 @@ import { MamoriService, io_utils } from '../../api';
 import {
     adminLogin,
     createGranteeUser,
+    deleteGranteeUser,
     failureText,
     grantRevokeListManage,
     loginAs,
@@ -63,7 +64,7 @@ describe("connection policy list and manage permissions", () => {
         await io_utils.ignoreError(api.select(dropRuleSql("connection", CREATED_POSITION)));
         await io_utils.ignoreError(api.select(dropRuleSql("execute", OTHER_POSITION)));
         await io_utils.ignoreError(api.select(dropRuleSql("reveal secret", REVEAL_POSITION)));
-        await io_utils.ignoreError(api.delete_user(grantee));
+        await deleteGranteeUser(api, grantee);
         await api.logout();
     });
 
@@ -172,7 +173,7 @@ describe("statement policy list and manage permissions", () => {
         await io_utils.ignoreError(api.select(dropRuleSql("execute", CREATED_POSITION)));
         await io_utils.ignoreError(api.select(dropRuleSql("connection", OTHER_POSITION)));
         await io_utils.ignoreError(api.select(dropRuleSql("reveal secret", REVEAL_POSITION)));
-        await io_utils.ignoreError(api.delete_user(grantee));
+        await deleteGranteeUser(api, grantee);
         await api.logout();
     });
 

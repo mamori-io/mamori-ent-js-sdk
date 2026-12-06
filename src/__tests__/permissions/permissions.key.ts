@@ -1,17 +1,17 @@
 import { MamoriService } from '../../api';
-import * as https from 'https';
+import {
+    DEFAULT_GRANTEE_PASSWORD,
+    adminLogin,
+    createGranteeUser,
+    createTestRole,
+    deleteGranteeUser,
+    testbatch,
+} from '../../__utility__/access-manage-test-helper';
 import { KeyPermission, TIME_UNIT } from '../../permission';
 import { Key, KEY_TYPE } from '../../key';
 import { FILTER_OPERATION, handleAPIException, ignoreError, noThrow } from '../../utils';
-import { Role } from '../../role';
 import { DBHelper } from '../../__utility__/test-helper';
 
-
-const testbatch = process.env.MAMORI_TEST_BATCH || '';
-const host = process.env.MAMORI_SERVER || '';
-const username = process.env.MAMORI_USERNAME || '';
-const password = process.env.MAMORI_PASSWORD || '';
-const INSECURE = new https.Agent({ rejectUnauthorized: false });
 
 describe("key permission tests", () => {
 
@@ -19,33 +19,22 @@ describe("key permission tests", () => {
     let key = "test_aes_key_perm_" + testbatch;
     let grantee = "test_apiuser_permissions." + testbatch;
     let permType = "KEY USAGE";
-    let granteepw = "J{J'vpKsnsNm3W6(6A,4_vdQ'}D"
+    let granteepw = DEFAULT_GRANTEE_PASSWORD;
 
     beforeAll(async () => {
-        //console.log("login %s %s", host, username);
-        api = new MamoriService(host, INSECURE);
-        await api.login(username, password);
+        api = await adminLogin();
         //
         await ignoreError(new Key(key).delete(api));
         await new Key(key).ofType(KEY_TYPE.AES).create(api).catch(e => {
             fail(handleAPIException(e));
         });
         //
-        await ignoreError(api.delete_user(grantee));
-        await api.create_user({
-            username: grantee,
-            password: granteepw,
-            fullname: grantee,
-            identified_by: "password",
-            email: "test@test.test"
-        }).catch(e => {
-            fail(handleAPIException(e));
-        });
+        await createGranteeUser(api, grantee, granteepw);
     });
 
     afterAll(async () => {
         await new Key(key).delete(api);
-        await api.delete_user(grantee);
+        await deleteGranteeUser(api, grantee);
         await api.logout();
     });
 
@@ -202,10 +191,7 @@ describe("key permission tests", () => {
 
     test('test 05 role grant', async () => {
         let roleName = "test_permission_key_." + testbatch;
-        let role = new Role(roleName);
-        await ignoreError(role.delete(api));
-        let x = await noThrow(role.create(api));
-        expect(x.error).toBe(false);
+        let role = await createTestRole(api, roleName);
         //
         // GRANT
         //
@@ -240,7 +226,6 @@ describe("key permission tests", () => {
 
         resp = await noThrow(obj.revoke(api));
         expect(resp.errors).toBe(false);
-
 
 
         //Delete role

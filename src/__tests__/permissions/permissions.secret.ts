@@ -1,12 +1,15 @@
 import { MamoriService } from '../../api';
-import { io_https, io_utils, io_permission, io_role, io_secret } from '../../api';
+import {
+    DEFAULT_GRANTEE_PASSWORD,
+    adminLogin,
+    createGranteeUser,
+    createTestRole,
+    deleteGranteeUser,
+    testbatch,
+} from '../../__utility__/access-manage-test-helper';
+import { io_utils, io_permission, io_secret } from '../../api';
 import { DBHelper } from '../../__utility__/test-helper';
 
-const testbatch = process.env.MAMORI_TEST_BATCH || '';
-const host = process.env.MAMORI_SERVER || '';
-const username = process.env.MAMORI_USERNAME || '';
-const password = process.env.MAMORI_PASSWORD || '';
-const INSECURE = new io_https.Agent({ rejectUnauthorized: false });
 
 describe("secret permission tests", () => {
 
@@ -14,24 +17,13 @@ describe("secret permission tests", () => {
     let resource = "secret1-" + testbatch;
     let permType = "REVEAL SECRET";
     let grantee = "test_apiuser_secret." + testbatch;
-    let granteepw = "J{J'vpKsn3213W6(6A,4_vdQ'}D"
+    let granteepw = DEFAULT_GRANTEE_PASSWORD;
 
     beforeAll(async () => {
-        //console.log("login %s %s", host, username);
-        api = new MamoriService(host, INSECURE);
-        await api.login(username, password);
+        api = await adminLogin();
         //create the user
 
-        await io_utils.ignoreError(api.delete_user(grantee));
-        let result = await api.create_user({
-            username: grantee,
-            password: granteepw,
-            fullname: grantee,
-            identified_by: "password",
-            email: "test@test.test"
-        }).catch(e => {
-            fail(io_utils.handleAPIException(e));
-        })
+        await createGranteeUser(api, grantee, granteepw);
 
         let newS = new io_secret.Secret(io_secret.SECRET_FORMAT.RDP, resource)
 	    .withSecret("secret")
@@ -51,7 +43,7 @@ describe("secret permission tests", () => {
     afterAll(async () => {
         await io_utils.ignoreError(io_secret.Secret.deleteByName(api, "CAPS" + resource));
         await io_utils.ignoreError(io_secret.Secret.deleteByName(api, resource));
-        await io_utils.ignoreError(api.delete_user(grantee));
+        await deleteGranteeUser(api, grantee);
         await api.logout();
 
     });
@@ -186,10 +178,7 @@ describe("secret permission tests", () => {
     test('test 05 role grant', async () => {
         //Create role
         let roleName = "test_permission_secret_." + testbatch;
-        let role = new io_role.Role(roleName);
-        await io_utils.ignoreError(role.delete(api));
-        let x = await io_utils.noThrow(role.create(api));
-        expect(x.error).toBe(false);
+        let role = await createTestRole(api, roleName);
 
         //
         // GRANT
@@ -229,7 +218,6 @@ describe("secret permission tests", () => {
         expect(d.error).toBe(false);
 
     });
-
 
 
 });

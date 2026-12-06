@@ -1,42 +1,31 @@
 import { MamoriService } from '../../api';
-import * as https from 'https';
+import {
+    DEFAULT_GRANTEE_PASSWORD,
+    adminLogin,
+    createGranteeUser,
+    createTestRole,
+    deleteGranteeUser,
+    testbatch,
+} from '../../__utility__/access-manage-test-helper';
 import { MamoriPermission, MAMORI_PERMISSION, TIME_UNIT } from '../../permission';
-import { FILTER_OPERATION, handleAPIException, ignoreError, noThrow } from '../../utils';
-import { Role } from '../../role';
+import { FILTER_OPERATION, ignoreError, noThrow } from '../../utils';
 import { DBHelper } from '../../__utility__/test-helper';
 
-
-const testbatch = process.env.MAMORI_TEST_BATCH || '';
-const host = process.env.MAMORI_SERVER || '';
-const username = process.env.MAMORI_USERNAME || '';
-const password = process.env.MAMORI_PASSWORD || '';
-const INSECURE = new https.Agent({ rejectUnauthorized: false });
 
 describe("mamori permission tests", () => {
 
     let api: MamoriService;
     let grantee = "test_apiuser_mp." + testbatch;
-    let granteepw = "J{J'vpKsn\/a@C+W6(6A,4_vdQ'}D";
+    let granteepw = DEFAULT_GRANTEE_PASSWORD;
 
     beforeAll(async () => {
-        //console.log("login %s %s", host, username);
-        api = new MamoriService(host, INSECURE);
-        await api.login(username, password);
+        api = await adminLogin();
         //create the user
-        await ignoreError(api.delete_user(grantee));
-        let result = await api.create_user({
-            username: grantee,
-            password: granteepw,
-            fullname: grantee,
-            identified_by: "password",
-            email: "test@test.test"
-        }).catch(e => {
-            fail(handleAPIException(e));
-        })
+        await createGranteeUser(api, grantee, granteepw);
     });
 
     afterAll(async () => {
-        await api.delete_user(grantee);
+        await deleteGranteeUser(api, grantee);
         await api.logout();
     });
 
@@ -152,10 +141,7 @@ describe("mamori permission tests", () => {
 
     test('test 05 role grant', async () => {
         let roleName = "test_permission_mamori_." + testbatch;
-        let role = new Role(roleName);
-        await ignoreError(role.delete(api));
-        let x = await noThrow(role.create(api));
-        expect(x.error).toBe(false);
+        let role = await createTestRole(api, roleName);
         //
         // GRANT
         //

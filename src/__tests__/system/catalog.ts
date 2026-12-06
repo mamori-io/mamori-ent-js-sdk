@@ -1,15 +1,14 @@
 import { MamoriService } from '../../api';
-import * as https from 'https';
-import { handleAPIException, noThrow, ignoreError } from '../../utils';
+import { noThrow, ignoreError } from '../../utils';
 import { MamoriPermission, MAMORI_PERMISSION } from '../../permission';
+import {
+    adminLogin,
+    createGranteeUser,
+    deleteGranteeUser,
+    loginAs,
+    testbatch,
+} from '../../__utility__/access-manage-test-helper';
 import '../../__utility__/jest/error_matcher'
-
-const testbatch = process.env.MAMORI_TEST_BATCH || '';
-const host = process.env.MAMORI_SERVER || '';
-const username = process.env.MAMORI_USERNAME || '';
-const password = process.env.MAMORI_PASSWORD || '';
-
-const INSECURE = new https.Agent({ rejectUnauthorized: false });
 
 /** Key SYS views exercised across SDK suites (permissions, PAM, policy, system). */
 const KEY_SYS_VIEWS = [
@@ -44,26 +43,14 @@ describe("mamori catalog tests", () => {
     let granteepw = "J{J'vpKs!$nW6(6A,4!@34#12_vdQ'}D" + testbatch;
 
     beforeAll(async () => {
-        api = new MamoriService(host, INSECURE);
-        await api.login(username, password);
-        await ignoreError(api.delete_user(grantee));
-        await api.create_user({
-            username: grantee,
-            password: granteepw,
-            fullname: grantee,
-            identified_by: "password",
-            email: "test@test.test"
-        }).catch(e => {
-            fail(handleAPIException(e));
-        })
-
-        apiAsAPIUser = new MamoriService(host, INSECURE);
-        await apiAsAPIUser.login(grantee, granteepw);
+        api = await adminLogin();
+        await createGranteeUser(api, grantee, granteepw);
+        apiAsAPIUser = await loginAs(grantee, granteepw);
     });
 
     afterAll(async () => {
         await apiAsAPIUser.logout();
-        await api.delete_user(grantee);
+        await deleteGranteeUser(api, grantee);
         await api.logout();
     });
 

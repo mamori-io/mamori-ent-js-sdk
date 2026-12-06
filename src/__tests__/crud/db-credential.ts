@@ -1,61 +1,40 @@
 import { MamoriService } from '../../api';
-import { io_https, io_utils, io_permission, io_requestable_resource, io_role, io_db_credential, io_datasource } from '../../api';
+import {
+    DEFAULT_GRANTEE_PASSWORD,
+    adminLogin,
+    createGranteeUser,
+    createTestRole,
+    deleteGranteeUser,
+    deleteTestRole,
+    testbatch,
+} from '../../__utility__/access-manage-test-helper';
+import { dbEnv, dbtest, createPostgresDatasource, deleteDatasource } from '../../__utility__/ds';
+import { io_utils, io_permission, io_requestable_resource, io_db_credential } from '../../api';
 import * as helper from '../../__utility__/test-helper';
 import '../../__utility__/jest/error_matcher';
 
 
-const testbatch = process.env.MAMORI_TEST_BATCH || '';
-const host = process.env.MAMORI_SERVER || '';
-const username = process.env.MAMORI_USERNAME || '';
-const password = process.env.MAMORI_PASSWORD || '';
-const dbPassword = process.env.MAMORI_DB_PASSWORD || '';
-const dbHost = process.env.MAMORI_DB_HOST || 'localhost';
-const dbPort = process.env.MAMORI_DB_PORT || '54321';
-
-const INSECURE = new io_https.Agent({ rejectUnauthorized: false });
-
-let dbtest = dbPassword ? test : test.skip;
+const dbPassword = dbEnv().password;
 
 describe("DB Credential CRUD tests", () => {
 
     let api: MamoriService;
     let grantee = "test_apiuser_credential" + testbatch;
-    let granteepw = "J{J'vpKs!$nW6(6A,4!3#$4#12_vdQ'}D";
+    let granteepw = DEFAULT_GRANTEE_PASSWORD;
     let dsName = "test_ds_cred_local_pg" + testbatch;
 
     beforeAll(async () => {
-        //console.log("login %s %s", host, username);
-        api = new MamoriService(host, INSECURE);
-        await api.login(username, password);
+        api = await adminLogin();
 
-        await io_utils.ignoreError(api.delete_user(grantee));
-        await api.create_user({
-            username: grantee,
-            password: granteepw,
-            fullname: grantee,
-            identified_by: "password",
-            email: "test@test.test"
-        }).catch(e => {
-            fail(io_utils.handleAPIException(e));
-        })
+        await createGranteeUser(api, grantee, granteepw);
 
 
-        let ds = new io_datasource.Datasource(dsName);
-        await io_utils.ignoreError(ds.delete(api));
-        ds.ofType("POSTGRESQL", 'postgres')
-            .at(dbHost, Number(dbPort))
-            .withCredentials('postgres', dbPassword)
-            .withDatabase('mamorisys')
-            .withConnectionProperties('allowEncodingChanges=true;defaultNchar=true');
-        let res = await io_utils.noThrow(ds.create(api));
-        if (res.error !== false) {
-            expect(res).toBe({});
-        }
+        await createPostgresDatasource(api, dsName, { username: 'postgres' });
     });
 
     afterAll(async () => {
-        await api.delete_user(grantee);
-        await io_utils.noThrow((new io_datasource.Datasource(dsName)).delete(api));
+        await deleteGranteeUser(api, grantee);
+        await deleteDatasource(api, dsName);
         await api.logout();
     });
 
@@ -72,10 +51,7 @@ describe("DB Credential CRUD tests", () => {
 
         //GRANT THE CREDENTIAL TO A ROLE
         let rname = "role_" + dsName;
-        let nrole = new io_role.Role(rname);
-        await io_utils.ignoreError(nrole.delete(api));
-        let rx = await io_utils.noThrow(nrole.create(api));
-        expect(rx).toSucceed();
+        let nrole = await createTestRole(api, rname);
         let credPermission = new io_permission.CredentialPermission();
         credPermission.withDatasource(dsName).withLoginName("postgres").grantee(rname);
         let rx2 = await io_utils.noThrow(credPermission.grant(api));
@@ -131,10 +107,9 @@ describe("DB Credential CRUD tests", () => {
             requestable.resource_type, grantee, dsName, policyName, requestable.resource_login));
 
         await io_utils.noThrow(policy.delete(api));
-        await io_utils.ignoreError(new io_role.Role(endorsementRole).delete(api));
+        await deleteTestRole(api, endorsementRole);
         await io_utils.noThrow(io_db_credential.DBCredential.deleteByName(api, dsName, "postgres", "@"));
     });
-
 
 
 });

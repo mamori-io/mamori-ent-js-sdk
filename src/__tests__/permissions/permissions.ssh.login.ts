@@ -1,42 +1,32 @@
 import { MamoriService } from '../../api';
-import * as https from 'https';
+import {
+    DEFAULT_GRANTEE_PASSWORD,
+    adminLogin,
+    createGranteeUser,
+    createTestRole,
+    deleteGranteeUser,
+    testbatch,
+} from '../../__utility__/access-manage-test-helper';
 import { SSHLoginPermission, TIME_UNIT } from '../../permission';
-import { FILTER_OPERATION, handleAPIException, ignoreError, noThrow } from '../../utils';
-import { Role } from '../../role';
+import { FILTER_OPERATION, ignoreError, noThrow } from '../../utils';
 import { FILE } from 'dns';
 import { DBHelper } from '../../__utility__/test-helper';
 
-const testbatch = process.env.MAMORI_TEST_BATCH || '';
-const host = process.env.MAMORI_SERVER || '';
-const username = process.env.MAMORI_USERNAME || '';
-const password = process.env.MAMORI_PASSWORD || '';
-const INSECURE = new https.Agent({ rejectUnauthorized: false });
 
 describe("ssh permission tests", () => {
 
     let api: MamoriService;
     let sshLogin = "test_fake-ssh.-login" + testbatch;
     let grantee = "test_apiuser_ssh." + testbatch;
-    let granteepw = "J{J'vMy72BnpKsn\/a@C+W6(6A,4_vdQ'}D";
+    let granteepw = DEFAULT_GRANTEE_PASSWORD;
 
     beforeAll(async () => {
-        //console.log("login %s %s", host, username);
-        api = new MamoriService(host, INSECURE);
-        await api.login(username, password);
-        await ignoreError(api.delete_user(grantee));
-        let result = await api.create_user({
-            username: grantee,
-            password: granteepw,
-            fullname: grantee,
-            identified_by: "password",
-            email: "test@test.test"
-        }).catch(e => {
-            fail(handleAPIException(e));
-        })
+        api = await adminLogin();
+        await createGranteeUser(api, grantee, granteepw);
     });
 
     afterAll(async () => {
-        await api.delete_user(grantee);
+        await deleteGranteeUser(api, grantee);
         await api.logout();
     });
 
@@ -184,10 +174,7 @@ describe("ssh permission tests", () => {
 
     test('test 05 role grant', async () => {
         let roleName = "test_permission_ssh_." + testbatch;
-        let role = new Role(roleName);
-        await ignoreError(role.delete(api));
-        let x = await noThrow(role.create(api));
-        expect(x.error).toBe(false);
+        let role = await createTestRole(api, roleName);
         //
         // GRANT
         //

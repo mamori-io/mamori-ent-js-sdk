@@ -2,6 +2,7 @@ import { MamoriService, io_utils } from '../../api';
 import {
     adminLogin,
     createGranteeUser,
+    deleteGranteeUser,
     failureText,
     grantRevokeListManage,
     loginAs,
@@ -70,7 +71,7 @@ describe("secret list and manage permissions", () => {
         await deleteSecretByName(api, fixture);
         await deleteSecretByName(api, created);
         await io_utils.ignoreError(api.select("drop encryption key " + keyName));
-        await io_utils.ignoreError(api.delete_user(grantee));
+        await deleteGranteeUser(api, grantee);
         await api.logout();
     });
 

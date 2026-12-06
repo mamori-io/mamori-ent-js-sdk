@@ -1,62 +1,36 @@
 import { MamoriService } from '../../api';
-import { io_https, io_utils, io_datasource, io_db_credential, io_permission } from '../../api';
+import { io_utils, io_db_credential, io_permission } from '../../api';
 import { ignoreError } from '../../utils';
+import {
+    adminLogin,
+    createGranteeUser,
+    deleteGranteeUser,
+    testbatch,
+    DEFAULT_GRANTEE_PASSWORD,
+} from '../../__utility__/access-manage-test-helper';
+import { dbEnv, dbtest, createPostgresDatasource, deleteDatasource } from '../../__utility__/ds';
 import '../../__utility__/jest/error_matcher';
 
-const testbatch = process.env.MAMORI_TEST_BATCH || '';
-const host = process.env.MAMORI_SERVER || '';
-const username = process.env.MAMORI_USERNAME || '';
-const password = process.env.MAMORI_PASSWORD || '';
-const dbHost = process.env.MAMORI_DB_HOST || 'localhost';
-const dbPort = process.env.MAMORI_DB_PORT || '54321';
-const dbUsername = process.env.MAMORI_DB_USERNAME || 'postgres';
-const dbPassword = process.env.MAMORI_DB_PASSWORD || '';
-
-const INSECURE = new io_https.Agent({ rejectUnauthorized: false });
-
-let dbtest = dbPassword ? test : test.skip;
+const { username: dbUsername, password: dbPassword } = dbEnv();
 
 describe("mixed-case role credential grant #9306", () => {
 
     let api: MamoriService;
     let grantee = "test_apiuser_roles_" + testbatch;
-    let granteepw = "J{J'vpKsn\/a@C+W6(6A,4_vdQ'}D"
+    let granteepw = DEFAULT_GRANTEE_PASSWORD;
     let dsName = "test_role_perm_local_pg" + testbatch;
 
     beforeAll(async () => {
-        //console.log("login %s %s", host, username);
-        api = new MamoriService(host, INSECURE);
-        await api.login(username, password);
-        await io_utils.ignoreError(api.delete_user(grantee));
+        api = await adminLogin();
+        await createGranteeUser(api, grantee, granteepw);
 
-        await api.create_user({
-            username: grantee,
-            password: granteepw,
-            fullname: grantee,
-            identified_by: "password",
-            email: "test@test.test"
-        }).catch(e => {
-            fail(io_utils.handleAPIException(e));
-        });
-
-        // make sure the ds does not already exist
-        let cr = await io_utils.noThrow((new io_datasource.Datasource(dsName)).delete(api));
-
-        // create the ds we need for this test
-        let ds = new io_datasource.Datasource(dsName);
-        await io_utils.ignoreError(ds.delete(api));
-        ds.ofType("POSTGRESQL", 'postgres')
-            .at(dbHost, Number(dbPort))
-            .withCredentials(dbUsername, dbPassword)
-            .withDatabase('mamorisys')
-            .withConnectionProperties('allowEncodingChanges=true;defaultNchar=true');
-        let res = await io_utils.noThrow(ds.create(api));
-        if (res.error !== false) {
-            expect(res).toBe({});
-        }
+        // create the ds we need for this test (replaces any existing one)
+        await createPostgresDatasource(api, dsName);
     });
 
     afterAll(async () => {
+        await deleteDatasource(api, dsName);
+        await deleteGranteeUser(api, grantee);
         await api.logout();
     });
 

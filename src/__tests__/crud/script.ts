@@ -1,21 +1,9 @@
-import { MamoriService, io_https, io_utils, io_script, io_tag } from '../../api';
+import { MamoriService, io_utils, io_script, io_tag } from '../../api';
+import { adminLogin, testbatch, username } from '../../__utility__/access-manage-test-helper';
+import { ensureSshLoginStub, deleteSshLoginStub } from '../../__utility__/ds';
 import '../../__utility__/jest/error_matcher';
 
-const testbatch = process.env.MAMORI_TEST_BATCH || '';
-const host = process.env.MAMORI_SERVER || '';
-const username = process.env.MAMORI_USERNAME || '';
-const password = process.env.MAMORI_PASSWORD || '';
 const pgDatasource = process.env.MAMORI_PG_DATASOURCE || '';
-
-const INSECURE = new io_https.Agent({ rejectUnauthorized: false });
-
-function addSshLoginSql(name: string): string {
-  return (
-    "call add_ssh_login('" +
-    name +
-    "', 'ssh://user@127.0.0.1', null, '', '', '30')"
-  );
-}
 
 describe('script CRUD and execute', () => {
   let api: MamoriService;
@@ -26,8 +14,7 @@ describe('script CRUD and execute', () => {
   const sshLogin = 'test_script_ssh_login_' + testbatch;
 
   beforeAll(async () => {
-    api = new MamoriService(host, INSECURE);
-    await api.login(username, password);
+    api = await adminLogin();
     await cleanup();
   });
 
@@ -43,7 +30,7 @@ describe('script CRUD and execute', () => {
         await io_utils.ignoreError(existing.delete(api));
       }
     }
-    await io_utils.ignoreError(api.select("call delete_ssh_login('" + sshLogin + "')"));
+    await deleteSshLoginStub(api, sshLogin);
   }
 
   test('mamori script create, run with typed outs, update, delete', async () => {
@@ -158,9 +145,7 @@ describe('script CRUD and execute', () => {
   });
 
   test('ssh script create stores kickoff_cmd and target', async () => {
-    await io_utils.ignoreError(api.select("call delete_ssh_login('" + sshLogin + "')"));
-    const made = await io_utils.noThrow(api.select(addSshLoginSql(sshLogin)));
-    expect(made.errors).not.toBe(true);
+    await ensureSshLoginStub(api, sshLogin);
 
     const script = new io_script.Script(sshName, 'SSH', 'echo hello')
       .withTarget('SSH', sshLogin)
@@ -178,7 +163,7 @@ describe('script CRUD and execute', () => {
     expect(stored!.sudo_secret).toBeFalsy();
 
     expect(await io_utils.noThrow(script.delete(api))).toSucceed();
-    await io_utils.ignoreError(api.select("call delete_ssh_login('" + sshLogin + "')"));
+    await deleteSshLoginStub(api, sshLogin);
   });
 
   test('script tags - add/remove and cascade on delete', async () => {

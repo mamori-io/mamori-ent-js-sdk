@@ -1,43 +1,34 @@
-import { MamoriService, io_utils, io_https, io_requestable_resource, io_role, io_key, io_tag } from '../../api';
+import { MamoriService, io_utils, io_requestable_resource, io_key, io_tag } from '../../api';
+import {
+    DEFAULT_GRANTEE_PASSWORD,
+    adminLogin,
+    createGranteeUser,
+    deleteGranteeUser,
+    deleteTestRole,
+    loginAs,
+    testbatch,
+} from '../../__utility__/access-manage-test-helper';
 import * as helper from '../../__utility__/test-helper';
 import { SshLogin } from '../../ssh-login';
 import '../../__utility__/jest/error_matcher';
 
-const testbatch = process.env.MAMORI_TEST_BATCH || '';
-const host = process.env.MAMORI_SERVER || '';
-const username = process.env.MAMORI_USERNAME || '';
-const password = process.env.MAMORI_PASSWORD || '';
-
-const INSECURE = new io_https.Agent({ rejectUnauthorized: false });
 
 describe("ssh login tests", () => {
 
     let api: MamoriService;
     let apiAsAPIUser: MamoriService;
     let grantee = "test_apiuser_sshlogin" + testbatch;
-    let granteepw = "J{J'vpKs!$nW6(6A,4!@34#12_vdQ'}D";
+    let granteepw = DEFAULT_GRANTEE_PASSWORD;
     let sshKeyName = "test_sshlogin_ssh_key" + testbatch;
 
 
     beforeAll(async () => {
-        //console.log("login %s %s", host, username);
-        api = new MamoriService(host, INSECURE);
-        await api.login(username, password);
+        api = await adminLogin();
 
 
-        await io_utils.ignoreError(api.delete_user(grantee));
-        await api.create_user({
-            username: grantee,
-            password: granteepw,
-            fullname: grantee,
-            identified_by: "password",
-            email: "test@test.test"
-        }).catch(e => {
-            fail(io_utils.handleAPIException(e));
-        })
+        await createGranteeUser(api, grantee, granteepw);
 
-        apiAsAPIUser = new MamoriService(host, INSECURE);
-        await apiAsAPIUser.login(grantee, granteepw);
+        apiAsAPIUser = await loginAs(grantee, granteepw);
         //Create the SSH KEY
         let x = await new io_key.Key(sshKeyName).ofType(io_key.KEY_TYPE.SSH).withAlgorithm(io_key.SSH_ALGORITHM.RSA).ofSize(1024).create(api);
         expect(x).toContain("ssh-rsa");
@@ -48,7 +39,7 @@ describe("ssh login tests", () => {
     afterAll(async () => {
         await new io_key.Key(sshKeyName).delete(api);
         await apiAsAPIUser.logout();
-        await api.delete_user(grantee);
+        await deleteGranteeUser(api, grantee);
         await api.logout();
     });
 
@@ -313,7 +304,7 @@ describe("ssh login tests", () => {
 
         await io_utils.noThrow(r2.delete(api));
         await io_utils.noThrow(policy.delete(api));
-        await io_utils.ignoreError(new io_role.Role(endorsementRole).delete(api));
+        await deleteTestRole(api, endorsementRole);
         await io_utils.ignoreError(k.delete(api));
         //
     });

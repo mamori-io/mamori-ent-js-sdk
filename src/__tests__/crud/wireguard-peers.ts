@@ -1,47 +1,32 @@
 import { MamoriService } from '../../api';
-import * as https from 'https';
 import { WireGuardPeer } from '../../wireguard-peer';
-import { handleAPIException, noThrow, ignoreError, hex2a } from '../../utils';
+import { noThrow, ignoreError, hex2a } from '../../utils';
+import {
+    adminLogin,
+    createGranteeUser,
+    deleteGranteeUser,
+    loginAs,
+    testbatch,
+    DEFAULT_GRANTEE_PASSWORD,
+} from '../../__utility__/access-manage-test-helper';
 import '../../__utility__/jest/error_matcher';
-
-const testbatch = process.env.MAMORI_TEST_BATCH || '';
-const host = process.env.MAMORI_SERVER || '';
-const username = process.env.MAMORI_USERNAME || '';
-const password = process.env.MAMORI_PASSWORD || '';
-
-const INSECURE = new https.Agent({ rejectUnauthorized: false });
 
 describe("wireguard peer tests", () => {
 
     let api: MamoriService;
     let apiAsAPIUser: MamoriService;
     let grantee = "test_user_wg_peer" + testbatch;
-    let granteepw = "J{J'v8@hs!$kjA(6A,4!98712_vdQ'}D"
+    let granteepw = DEFAULT_GRANTEE_PASSWORD;
 
     beforeAll(async () => {
-        //console.log("login %s %s", host, username);
-        api = new MamoriService(host, INSECURE);
-        await api.login(username, password);
-
-        await ignoreError(api.delete_user(grantee));
-        await api.create_user({
-            username: grantee,
-            password: granteepw,
-            fullname: grantee,
-            identified_by: "password",
-            email: "test@test.test"
-        }).catch(e => {
-            fail(handleAPIException(e));
-        })
-
-        apiAsAPIUser = new MamoriService(host, INSECURE);
-        await apiAsAPIUser.login(grantee, granteepw);
-
+        api = await adminLogin();
+        await createGranteeUser(api, grantee, granteepw);
+        apiAsAPIUser = await loginAs(grantee, granteepw);
     });
 
     afterAll(async () => {
         await apiAsAPIUser.logout();
-        await api.delete_user(grantee);
+        await deleteGranteeUser(api, grantee);
         await api.logout();
     });
 

@@ -1,62 +1,47 @@
 import { MamoriService } from '../../api';
-import { io_https, io_utils, io_role, io_datasource } from '../../api';
-import { setPassthroughPermissions } from '../../__utility__/ds';
-import { sleep, DBHelper } from '../../__utility__/test-helper';
+import { io_utils, io_role, io_datasource } from '../../api';
+import {
+    setPassthroughPermissions,
+    dbEnv,
+    dbtest,
+    createPostgresDatasource,
+    addDsCredential,
+    removeDsCredential,
+    deleteDatasource,
+    waitForDatasourceReady,
+} from '../../__utility__/ds';
+import {
+    adminLogin,
+    createGranteeUser,
+    deleteGranteeUser,
+    host,
+    testbatch,
+    DEFAULT_GRANTEE_PASSWORD,
+} from '../../__utility__/access-manage-test-helper';
+import { DBHelper } from '../../__utility__/test-helper';
 import '../../__utility__/jest/error_matcher';
 
-const testbatch = process.env.MAMORI_TEST_BATCH || '';
-const host = process.env.MAMORI_SERVER || '';
-const username = process.env.MAMORI_USERNAME || '';
-const password = process.env.MAMORI_PASSWORD || '';
-const dbUsername = process.env.MAMORI_DB_USERNAME || 'postgres';
-const dbPassword = process.env.MAMORI_DB_PASSWORD || '';
-const dbHost = process.env.MAMORI_DB_HOST || 'localhost';
-const dbPort = process.env.MAMORI_DB_PORT || '54321';
-
-const INSECURE = new io_https.Agent({ rejectUnauthorized: false });
-
-let dbtest = dbPassword ? test : test.skip;
+const { username: dbUsername } = dbEnv();
 
 describe("grantee datasource credential access", () => {
 
     let api: MamoriService;
     let grantee = "test_apiuser_ds_cred_" + testbatch;
-    let granteepw = "J{J'vpKs!$nW6(6A,4!3#$4#12_vdQ'}D";
+    let granteepw = DEFAULT_GRANTEE_PASSWORD;
     let dsName = "test_ds_cred_access_pg" + testbatch;
     let ds: io_datasource.Datasource;
     let cluster_nodes: any[] = [];
 
     beforeAll(async () => {
-        api = new MamoriService(host, INSECURE);
-        await api.login(username, password);
-
-        await io_utils.ignoreError(api.delete_user(grantee));
-        await api.create_user({
-            username: grantee,
-            password: granteepw,
-            fullname: grantee,
-            identified_by: "password",
-            email: "test@test.test"
-        }).catch(e => {
-            fail(io_utils.handleAPIException(e));
-        });
+        api = await adminLogin();
+        await createGranteeUser(api, grantee, granteepw);
 
         let resp: any = await api.select("call cluster_nodes()");
         cluster_nodes = Array.isArray(resp) ? resp : [];
 
-        ds = new io_datasource.Datasource(dsName);
-        await io_utils.ignoreError(ds.delete(api));
-        ds.ofType("POSTGRESQL", 'postgres')
-            .at(dbHost, Number(dbPort))
-            .withCredentials(dbUsername, dbPassword)
-            .withDatabase('mamorisys')
-            .withConnectionProperties('allowEncodingChanges=true;defaultNchar=true');
-        let res = await io_utils.noThrow(ds.create(api));
-        if (res.error !== false) {
-            expect(res).toBe({});
-        }
+        ds = await createPostgresDatasource(api, dsName);
 
-        let ready = await waitForDatasource(dsName);
+        let ready = await waitForDatasourceReady(api, dsName, { clusterNodes: cluster_nodes });
         expect(ready).not.toBeFalsy();
 
         // SELECT + MASKED PASSTHROUGH are granted to the user so each test
@@ -65,25 +50,10 @@ describe("grantee datasource credential access", () => {
     });
 
     afterAll(async () => {
-        await io_utils.ignoreError(api.delete_user(grantee));
-        await io_utils.ignoreError((new io_datasource.Datasource(dsName)).delete(api));
+        await deleteGranteeUser(api, grantee);
+        await deleteDatasource(api, dsName);
         await api.logout();
     });
-
-    async function waitForDatasource(name: string) {
-        let counter = 15;
-        while (counter > 0) {
-            let results = await io_utils.noThrow(io_datasource.Datasource.read(api, name));
-            if (results && results.available === "true") {
-                if (cluster_nodes.length <= 1 || Number(results.available_count) === cluster_nodes.length) {
-                    return results;
-                }
-            }
-            await sleep(1000);
-            counter--;
-        }
-        return null;
-    }
 
     async function hasGrantedDsAccess(user: string): Promise<boolean> {
         let dsAccess: any = await api.select(
@@ -128,22 +98,21 @@ describe("grantee datasource credential access", () => {
     }
 
     dbtest('grantee 01 - direct credential access', async () => {
-        await io_utils.ignoreError(ds.removeCredential(api, grantee));
+        await removeDsCredential(api, ds, grantee);
 
         try {
             await assertCannotConnect();
 
-            let granted = await io_utils.noThrow(ds.addCredential(api, grantee, dbUsername, dbPassword));
-            expect(granted).toSucceed();
+            await addDsCredential(api, ds, grantee);
 
             await assertCanConnectAndSelect();
 
-            let revoked = await io_utils.noThrow(ds.removeCredential(api, grantee));
+            let revoked = await removeDsCredential(api, ds, grantee);
             expect(revoked).toSucceed();
 
             await assertCannotConnect();
         } finally {
-            await io_utils.ignoreError(ds.removeCredential(api, grantee));
+            await removeDsCredential(api, ds, grantee);
         }
     });
 
@@ -156,8 +125,7 @@ describe("grantee datasource credential access", () => {
             let created = await io_utils.noThrow(role.create(api));
             expect(created).toSucceed();
 
-            let cred = await io_utils.noThrow(ds.addCredential(api, role.roleid, dbUsername, dbPassword));
-            expect(cred).toSucceed();
+            await addDsCredential(api, ds, role.roleid);
 
             await assertCannotConnect();
 
@@ -172,7 +140,7 @@ describe("grantee datasource credential access", () => {
             await assertCannotConnect();
         } finally {
             await io_utils.ignoreError(role.revokeFrom(api, grantee));
-            await io_utils.ignoreError(ds.removeCredential(api, role.roleid));
+            await removeDsCredential(api, ds, role.roleid);
             await dropRole(roleName);
         }
     });
@@ -190,8 +158,7 @@ describe("grantee datasource credential access", () => {
             expect(await io_utils.noThrow(role2.create(api))).toSucceed();
 
             // Role1 holds the credential; role1 -> role2 -> user
-            let cred = await io_utils.noThrow(ds.addCredential(api, role1.roleid, dbUsername, dbPassword));
-            expect(cred).toSucceed();
+            await addDsCredential(api, ds, role1.roleid);
             expect(await io_utils.noThrow(role1.grantTo(api, role2.roleid, false))).toSucceed();
 
             await assertCannotConnect();
@@ -212,7 +179,7 @@ describe("grantee datasource credential access", () => {
         } finally {
             await io_utils.ignoreError(role2.revokeFrom(api, grantee));
             await io_utils.ignoreError(role1.revokeFrom(api, role2.roleid));
-            await io_utils.ignoreError(ds.removeCredential(api, role1.roleid));
+            await removeDsCredential(api, ds, role1.roleid);
             await dropRole(role2Name);
             await dropRole(role1Name);
         }

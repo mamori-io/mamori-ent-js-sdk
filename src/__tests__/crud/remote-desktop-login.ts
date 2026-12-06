@@ -1,15 +1,17 @@
 import { MamoriService } from '../../api';
-import { io_https, io_utils, io_remotedesktop, io_requestable_resource, io_role, io_tag } from '../../api';
+import {
+    DEFAULT_GRANTEE_PASSWORD,
+    adminLogin,
+    createGranteeUser,
+    deleteGranteeUser,
+    deleteTestRole,
+    loginAs,
+    testbatch,
+} from '../../__utility__/access-manage-test-helper';
+import { io_utils, io_remotedesktop, io_requestable_resource, io_tag } from '../../api';
 import * as helper from '../../__utility__/test-helper';
 import '../../__utility__/jest/error_matcher';
 
-
-const testbatch = process.env.MAMORI_TEST_BATCH || '';
-const host = process.env.MAMORI_SERVER || '';
-const username = process.env.MAMORI_USERNAME || '';
-const password = process.env.MAMORI_PASSWORD || '';
-
-const INSECURE = new io_https.Agent({ rejectUnauthorized: false });
 
 function fail(reason = "fail was called in a test.") {
     throw new Error(reason);
@@ -20,33 +22,20 @@ describe("remote desktop login tests", () => {
     let api: MamoriService;
     let apiAsAPIUser: MamoriService;
     let grantee = "test_apiuser_rmdlogin" + testbatch;
-    let granteepw = "J{J'vpKs!$nW6(6A,4!3#$4#12_vdQ'}D";
-
+    let granteepw = DEFAULT_GRANTEE_PASSWORD;
 
 
     beforeAll(async () => {
-        //console.log("login %s %s", host, username);
-        api = new MamoriService(host, INSECURE);
-        await api.login(username, password);
+        api = await adminLogin();
 
-        await io_utils.ignoreError(api.delete_user(grantee));
-        await api.create_user({
-            username: grantee,
-            password: granteepw,
-            fullname: grantee,
-            identified_by: "password",
-            email: "test@test.test"
-        }).catch(e => {
-            fail(io_utils.handleAPIException(e));
-        })
+        await createGranteeUser(api, grantee, granteepw);
 
-        apiAsAPIUser = new MamoriService(host, INSECURE);
-        await apiAsAPIUser.login(grantee, granteepw);
+        apiAsAPIUser = await loginAs(grantee, granteepw);
     });
 
     afterAll(async () => {
         await apiAsAPIUser.logout();
-        await api.delete_user(grantee);
+        await deleteGranteeUser(api, grantee);
         await api.logout();
     });
 
@@ -169,7 +158,7 @@ describe("remote desktop login tests", () => {
         // delete policy
         await io_utils.noThrow(policy.delete(api));
         // delete role
-        await io_utils.ignoreError(new io_role.Role(endorsementRole).delete(api)); 
+        await deleteTestRole(api, endorsementRole);
     });
 
     test('rmd-rdp tags - add/remove and cascade on delete', async () => {

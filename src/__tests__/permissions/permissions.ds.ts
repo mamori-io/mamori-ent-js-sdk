@@ -1,13 +1,22 @@
 import { MamoriService } from '../../api';
-import { io_https, io_utils, io_permission, io_role, io_datasource } from '../../api';
-import { setPassthroughPermissions } from '../../__utility__/ds';
+import { io_utils, io_permission, io_role } from '../../api';
+import {
+    adminLogin,
+    createGranteeUser,
+    deleteGranteeUser,
+    createTestRole,
+    testbatch,
+    username,
+    DEFAULT_GRANTEE_PASSWORD,
+} from '../../__utility__/access-manage-test-helper';
+import {
+    setPassthroughPermissions,
+    createPostgresDatasource,
+    addDsCredential,
+    deleteDatasource,
+} from '../../__utility__/ds';
 
-const testbatch = process.env.MAMORI_TEST_BATCH || '';
-const host = process.env.MAMORI_SERVER || '';
-const username = process.env.MAMORI_USERNAME || '';
-const password = process.env.MAMORI_PASSWORD || '';
 const dbPassword = process.env.MAMORI_DB_PASSWORD || '';
-const INSECURE = new io_https.Agent({ rejectUnauthorized: false });
 
 const sqlserver_ds = process.env.MAMORI_SQLSERVER_DATASOURCE || '';
 let sstest = sqlserver_ds ? test : test.skip;
@@ -16,27 +25,15 @@ describe("datasource permission tests", () => {
 
     let api: MamoriService;
     let grantee = "test_apiuser_permission_.ds" + testbatch;
-    let granteepw = "J{J'vpKsn\/a@C+W6(6A,4_vdQ'}D"
-
+    let granteepw = DEFAULT_GRANTEE_PASSWORD;
 
     beforeAll(async () => {
-        //console.log("login %s %s", host, username);
-        api = new MamoriService(host, INSECURE);
-        await api.login(username, password);
-        await io_utils.ignoreError(api.delete_user(grantee));
-        await api.create_user({
-            username: grantee,
-            password: granteepw,
-            fullname: grantee,
-            identified_by: "password",
-            email: "test@test.test"
-        }).catch(e => {
-            fail(io_utils.handleAPIException(e));
-        })
+        api = await adminLogin();
+        await createGranteeUser(api, grantee, granteepw);
     });
 
     afterAll(async () => {
-        await api.delete_user(grantee);
+        await deleteGranteeUser(api, grantee);
         await api.logout();
     });
 
@@ -305,10 +302,7 @@ describe("datasource permission tests", () => {
 
     test('test 05 role grant', async () => {
         let roleName = "test_permission_ds_." + testbatch;
-        let role = new io_role.Role(roleName);
-        await io_utils.ignoreError(role.delete(api));
-        let x = await io_utils.noThrow(role.create(api));
-        expect(x.error).toBe(false);
+        let role = await createTestRole(api, roleName);
         //
         let obj = new io_permission.DatasourcePermission()
             .on("*", "*", "*", "*")
@@ -353,33 +347,17 @@ describe("datasource permission tests", () => {
         if (dbPassword) {
             //******SETUP
             //CREATE DS TO LOCAL PG
-            let dsHost = "localhost";
-            let dsport = "54321";
-            let dsUser = "postgres";
-            let dsDBPW = dbPassword;
-            let dsDB = "postgres";
             let dsName = "test_p_006_local_pg" + testbatch;
             let rName = dsName + "_006_role" + testbatch;
             //
-            let ds = new io_datasource.Datasource(dsName);
-            await io_utils.ignoreError(ds.delete(api));
-            ds.ofType("POSTGRESQL", 'postgres')
-                .at(dsHost, dsport)
-                .withCredentials(dsUser, dsDBPW)
-                .withDatabase(dsDB);
-            let res = await io_utils.noThrow(ds.create(api));
-            expect(res.error).toBe(false);
+            let ds = await createPostgresDatasource(api, dsName, { database: "postgres" });
             try {
                 //
                 // Create new role
                 //
-                let dsRole = new io_role.Role(rName);
-                await io_utils.ignoreError(dsRole.delete(api));
-                let r4 = await io_utils.noThrow(dsRole.create(api));
-                expect(r4.errors).toBeUndefined();
+                let dsRole = await createTestRole(api, rName);
                 //Add Credential to role
-                let r1 = await io_utils.noThrow(ds.addCredential(api, dsRole.roleid, dsUser, dsDBPW));
-                expect(r1.error).toBe(false);
+                await addDsCredential(api, ds, dsRole.roleid);
                 //add connect permissions to role
                 await setPassthroughPermissions(api, dsRole.roleid, ds.name);
                 //Grant to users
@@ -392,7 +370,7 @@ describe("datasource permission tests", () => {
 
 
             } finally {
-                await io_utils.ignoreError(ds.delete(api));
+                await deleteDatasource(api, dsName);
                 await io_utils.ignoreError(new io_role.Role(rName).delete(api));
             }
 

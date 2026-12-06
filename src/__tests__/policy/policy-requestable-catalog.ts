@@ -1,29 +1,25 @@
 import {
   MamoriService,
-  io_https,
   io_utils,
   io_user,
-  io_role,
   io_permission,
   io_ondemandpolicies,
   io_requestable_resource,
-  io_datasource,
 } from "../../api";
+import {
+  adminLogin,
+  createTestRole,
+  deleteTestRole,
+  loginAs,
+  testbatch,
+} from "../../__utility__/access-manage-test-helper";
+import {
+  dbtest,
+  createPostgresDatasource,
+  deleteDatasource,
+} from "../../__utility__/ds";
 import { selectQuery } from "../../__utility__/test-helper";
 import "../../__utility__/jest/error_matcher";
-
-const testbatch = process.env.MAMORI_TEST_BATCH || "";
-const host = process.env.MAMORI_SERVER || "";
-const username = process.env.MAMORI_USERNAME || "";
-const password = process.env.MAMORI_PASSWORD || "";
-const dbPassword = process.env.MAMORI_DB_PASSWORD || "";
-const dbHost = process.env.MAMORI_DB_HOST || "localhost";
-const dbPort = process.env.MAMORI_DB_PORT || "54321";
-
-const INSECURE = new io_https.Agent({ rejectUnauthorized: false });
-
-/** Skip when no DB password — datasource requestable needs a real DS. */
-const dbtest = dbPassword ? test : test.skip;
 
 function uniqueSuffix(): string {
   return (
@@ -77,8 +73,7 @@ describe("policy requestable catalog visibility", () => {
   const paramDescription = "Reason for access";
 
   beforeAll(async () => {
-    api = new MamoriService(host, INSECURE);
-    await api.login(username, password);
+    api = await adminLogin();
   });
 
   afterAll(async () => {
@@ -115,10 +110,8 @@ describe("policy requestable catalog visibility", () => {
         ).toSucceed();
 
         // 1. Request role + endorse role (user does NOT get requestRole)
-        await io_utils.ignoreError(new io_role.Role(requestRole).delete(api));
-        await io_utils.ignoreError(new io_role.Role(endorseRole).delete(api));
-        expect(await io_utils.noThrow(new io_role.Role(requestRole).create(api))).toSucceed();
-        expect(await io_utils.noThrow(new io_role.Role(endorseRole).create(api))).toSucceed();
+        await createTestRole(api, requestRole);
+        await createTestRole(api, endorseRole);
 
         // 2. Resource policy with non-empty request_role + text parameter
         let policy = new io_ondemandpolicies.OnDemandPolicy(
@@ -135,15 +128,7 @@ describe("policy requestable catalog visibility", () => {
         expect(await io_utils.noThrow(policy.create(api))).toSucceed();
 
         // Datasource for the requestable
-        let ds = new io_datasource.Datasource(dsName);
-        await io_utils.ignoreError(ds.delete(api));
-        ds.ofType("POSTGRESQL", "postgres")
-          .at(dbHost, Number(dbPort))
-          .withCredentials("postgres", dbPassword)
-          .withDatabase("mamorisys")
-          .withConnectionProperties("allowEncodingChanges=true;defaultNchar=true");
-        let dsCreate = await io_utils.noThrow(ds.create(api));
-        expect(dsCreate).toSucceed();
+        await createPostgresDatasource(api, dsName, { username: "postgres" });
 
         // 3. Requestable for datasource → policy → non-admin user
         let requestable = new io_requestable_resource.RequestableResource(
@@ -168,8 +153,7 @@ describe("policy requestable catalog visibility", () => {
         expect(await io_utils.noThrow(requestable.create(api))).toSucceed();
 
         // 4. Login as non-admin (does not hold request_role)
-        apiUser = new MamoriService(host, INSECURE);
-        await apiUser.login(grantee, granteepw);
+        apiUser = await loginAs(grantee, granteepw);
 
         // Sanity: user must not hold the policy request_role
         let roles = await selectQuery(
@@ -243,9 +227,9 @@ describe("policy requestable catalog visibility", () => {
       )
     );
     await io_utils.ignoreError(new io_ondemandpolicies.OnDemandPolicy(policyName).delete(api));
-    await io_utils.ignoreError(new io_datasource.Datasource(dsName).delete(api));
+    await deleteDatasource(api, dsName);
     await io_utils.ignoreError(new io_user.User(grantee).delete(api));
-    await io_utils.ignoreError(new io_role.Role(requestRole).delete(api));
-    await io_utils.ignoreError(new io_role.Role(endorseRole).delete(api));
+    await deleteTestRole(api, requestRole);
+    await deleteTestRole(api, endorseRole);
   }
 });

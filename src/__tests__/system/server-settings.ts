@@ -1,15 +1,17 @@
 import { MamoriService } from '../../api';
-import * as https from 'https';
 import { ServerSettings } from '../../server-settings';
-import { handleAPIException, noThrow, ignoreError } from '../../utils';
+import { noThrow } from '../../utils';
 import { assert } from 'console';
 import { UrlMapping } from 'typedoc';
-
-const testbatch = process.env.MAMORI_TEST_BATCH || '';
-const host = process.env.MAMORI_SERVER || '';
-const username = process.env.MAMORI_USERNAME || '';
-const password = process.env.MAMORI_PASSWORD || '';
-const INSECURE = new https.Agent({ rejectUnauthorized: false });
+import {
+    adminLogin,
+    createGranteeUser,
+    deleteGranteeUser,
+    host,
+    INSECURE,
+    testbatch,
+    DEFAULT_GRANTEE_PASSWORD,
+} from '../../__utility__/access-manage-test-helper';
 
 
 let bootstraptest = process.env.MAMORI_BS_TESTS ? test : test.skip;
@@ -18,27 +20,15 @@ describe("Server Settings - bootstrap user", () => {
 
     let api: MamoriService;
     let apiuser = "t_apiuser_server_settings_" + testbatch;
-    let apiuserpw = "J{J'vpKsn\/a@C+W6(6A,4_vdQ'}D";
+    let apiuserpw = DEFAULT_GRANTEE_PASSWORD;
 
     beforeAll(async () => {
-        //console.log("login %s %s", host, username);
-        api = new MamoriService(host, INSECURE);
-        await api.login(username, password);
-
-        await ignoreError(api.delete_user(apiuser));
-        await api.create_user({
-            username: apiuser,
-            password: apiuserpw,
-            fullname: apiuser,
-            identified_by: "password",
-            email: "test@test.test"
-        }).catch(e => {
-            //console.log(e.response.data);
-        })
+        api = await adminLogin();
+        await createGranteeUser(api, apiuser, apiuserpw);
     });
 
     afterAll(async () => {
-        await api.delete_user(apiuser);
+        await deleteGranteeUser(api, apiuser);
         await api.logout();
     });
 

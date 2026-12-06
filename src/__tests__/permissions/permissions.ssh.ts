@@ -2,6 +2,7 @@ import { MamoriService, io_utils } from '../../api';
 import {
     adminLogin,
     createGranteeUser,
+    deleteGranteeUser,
     grantRevokeListManage,
     loginAs,
     namesOf,
@@ -59,7 +60,7 @@ describe("ssh login list and manage permissions", () => {
     afterAll(async () => {
         await io_utils.ignoreError(api.select("call delete_ssh_login('" + fixture + "')"));
         await io_utils.ignoreError(api.select("call delete_ssh_login('" + created + "')"));
-        await io_utils.ignoreError(api.delete_user(grantee));
+        await deleteGranteeUser(api, grantee);
         await api.logout();
     });
 

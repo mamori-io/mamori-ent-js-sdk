@@ -1,6 +1,15 @@
 import { MamoriService } from '../../api';
-import { io_https, io_utils, io_role, io_datasource, io_permission, io_db_credential } from '../../api';
-import { selectQuery, sleep } from '../../__utility__/test-helper';
+import { io_utils, io_role, io_datasource, io_permission, io_db_credential } from '../../api';
+import { selectQuery } from '../../__utility__/test-helper';
+import {
+    adminLogin,
+    createGranteeUser,
+    deleteGranteeUser,
+    loginAs,
+    testbatch,
+    DEFAULT_GRANTEE_PASSWORD,
+} from '../../__utility__/access-manage-test-helper';
+import { createPostgresDatasource, deleteDatasource, waitForDatasourceReady } from '../../__utility__/ds';
 import '../../__utility__/jest/error_matcher';
 
 /**
@@ -17,10 +26,6 @@ import '../../__utility__/jest/error_matcher';
  */
 
 const DS_COUNT = 20;
-const testbatch = process.env.MAMORI_TEST_BATCH || '';
-const host = process.env.MAMORI_SERVER || '';
-const username = process.env.MAMORI_USERNAME || '';
-const password = process.env.MAMORI_PASSWORD || '';
 const testName = ('test_wsql' + testbatch).toLowerCase();
 
 const dbUsername = process.env.MAMORI_DB_USERNAME || 'postgres';
@@ -30,7 +35,6 @@ const dbPort = process.env.MAMORI_DB_PORT || '';
 const dbName = process.env.MAMORI_DB_NAME || 'postgres';
 const dbEnvReady = !!(dbHost && dbPort && dbPassword);
 
-const INSECURE = new io_https.Agent({ rejectUnauthorized: false });
 const dbtest = dbEnvReady ? test : test.skip;
 
 const SELECT_ROLE_PRIVILEGES = [
@@ -49,12 +53,11 @@ describe('websql datasource permission catalog', () => {
 
     let api: MamoriService;
     const grantee = (testName + '_user').toLowerCase();
-    const granteepw = "J{J'vpKs!$nW6(6A,4!3#$4#12_vdQ'}D";
+    const granteepw = DEFAULT_GRANTEE_PASSWORD;
     const selectRoleName = (testName + '_db_select').toLowerCase();
 
     beforeAll(async () => {
-        api = new MamoriService(host, INSECURE);
-        await api.login(username, password);
+        api = await adminLogin();
     });
 
     afterAll(async () => {
@@ -73,16 +76,7 @@ describe('websql datasource permission catalog', () => {
         await cleanup(datasources, roleNames);
 
         try {
-            await io_utils.ignoreError(api.delete_user(grantee));
-            await api.create_user({
-                username: grantee,
-                password: granteepw,
-                fullname: grantee,
-                identified_by: 'password',
-                email: 'test@test.test',
-            }).catch(e => {
-                fail(io_utils.handleAPIException(e));
-            });
+            await createGranteeUser(api, grantee, granteepw);
 
             const selectRole = new io_role.Role(selectRoleName);
             expect(await io_utils.noThrow(selectRole.create(api))).toSucceed();
@@ -98,14 +92,15 @@ describe('websql datasource permission catalog', () => {
             for (let i = 0; i < DS_COUNT; i++) {
                 const ds = datasources[i];
                 const roleName = roleNames[i];
-                ds.ofType('POSTGRESQL', 'postgres')
-                    .at(dbHost, Number(dbPort))
-                    .withCredentials(dbUsername, dbPassword)
-                    .withDatabase(dbName)
-                    .withConnectionProperties('allowEncodingChanges=true;defaultNchar=true');
-                expect(await io_utils.noThrow(ds.create(api))).toSucceed();
+                await createPostgresDatasource(api, ds.name, {
+                    host: dbHost,
+                    port: dbPort,
+                    username: dbUsername,
+                    password: dbPassword,
+                    database: dbName,
+                });
 
-                const ready = await waitForDatasource(ds.name, cluster);
+                const ready = await waitForDatasourceReady(api, ds.name, { clusterNodes: cluster, timeoutSec: 20 });
                 expect(ready).not.toBeFalsy();
 
                 const role = new io_role.Role(roleName);
@@ -129,8 +124,7 @@ describe('websql datasource permission catalog', () => {
                 "select systemname, has_required_permissions from SYS.GRANTED_DATASOURCE_ACCESS('" + quotedUser + "')";
             assertRequiredPermissions(await readRows(api, catalogSql), 'SYS.GRANTED_DATASOURCE_ACCESS', datasources);
 
-            const userApi = new MamoriService(host, INSECURE);
-            await userApi.login(grantee, granteepw);
+            const userApi = await loginAs(grantee, granteepw);
             try {
                 const websql = await readRows(userApi, 'select systemname from SYS.WEBSQL_DATASOURCES');
                 const seen = new Set(websql.map(row => String(field(row, 'systemname') || '').toLowerCase()));
@@ -143,28 +137,13 @@ describe('websql datasource permission catalog', () => {
         } finally {
             // Left in place so the user, roles, and datasources can be queried after a failure.
             // await cleanup(datasources, roleNames);
-            // await io_utils.ignoreError(api.delete_user(grantee));
+            // await deleteGranteeUser(api, grantee);
         }
     }, 600000);
 
     async function clusterNodes(): Promise<any[]> {
         const resp: any = await io_utils.noThrow(api.select('call cluster_nodes()'));
         return Array.isArray(resp) ? resp : [];
-    }
-
-    async function waitForDatasource(name: string, cluster: any[]) {
-        let counter = 20;
-        while (counter > 0) {
-            const results = await io_utils.noThrow(io_datasource.Datasource.read(api, name));
-            if (results && results.available === 'true') {
-                if (cluster.length <= 1 || Number(results.available_count) === cluster.length) {
-                    return results;
-                }
-            }
-            await sleep(1000);
-            counter--;
-        }
-        return null;
     }
 
     async function readRows(session: MamoriService, sql: string): Promise<any[]> {
@@ -233,7 +212,7 @@ describe('websql datasource permission catalog', () => {
     }
 
     async function cleanup(datasources: io_datasource.Datasource[], roleNames: string[]) {
-        await io_utils.ignoreError(api.delete_user(grantee));
+        await deleteGranteeUser(api, grantee);
         for (let i = 0; i < roleNames.length; i++) {
             const roleName = roleNames[i];
             const ds = datasources[i];
@@ -245,7 +224,7 @@ describe('websql datasource permission catalog', () => {
         await io_utils.ignoreError(api.select('DROP ROLE "' + selectRoleName.replace(/"/g, '""') + '" CASCADE'));
         await io_utils.ignoreError(new io_role.Role(selectRoleName).delete(api, true));
         for (const ds of datasources) {
-            await io_utils.ignoreError(ds.delete(api));
+            await deleteDatasource(api, ds.name);
         }
     }
 

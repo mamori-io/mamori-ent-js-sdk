@@ -1,21 +1,32 @@
 import { MamoriService } from '../../api';
-import { io_https, io_datasource, io_utils, io_role, io_db_credential, io_tag } from '../../api';
-import { setPassthroughPermissions, createPGDatabaseUser, dropPGDatabaseUser } from '../../__utility__/ds';
+import { io_datasource, io_utils, io_db_credential, io_tag } from '../../api';
+import {
+    setPassthroughPermissions,
+    createPGDatabaseUser,
+    dropPGDatabaseUser,
+    createPostgresDatasource,
+    deleteDatasource,
+    addDsCredential,
+    waitForDatasourceReady,
+} from '../../__utility__/ds';
+import {
+    DEFAULT_GRANTEE_PASSWORD,
+    adminLogin,
+    createGranteeUser,
+    createTestRole,
+    deleteGranteeUser,
+    host,
+    testbatch,
+} from '../../__utility__/access-manage-test-helper';
 import '../../__utility__/jest/error_matcher';
 import * as helper from '../../__utility__/test-helper';
 
 
-const testbatch = process.env.MAMORI_TEST_BATCH || '';
-const host = process.env.MAMORI_SERVER || '';
-const username = process.env.MAMORI_USERNAME || '';
-const password = process.env.MAMORI_PASSWORD || '';
 const dbUsername = process.env.MAMORI_DB_USERNAME || 'postgres';
 const dbPassword = process.env.MAMORI_DB_PASSWORD || '';
 const dbHost = process.env.MAMORI_DB_HOST || 'localhost';
 const dbPort = process.env.MAMORI_DB_PORT || '54321';
 const oracleDS = process.env.MAMORI_ORACLE_DS;
-
-const INSECURE = new io_https.Agent({ rejectUnauthorized: false });
 
 let dbtest = dbPassword ? test : test.skip;
 let oracleDSTest = oracleDS ? test : test.skip;
@@ -24,24 +35,12 @@ describe("datasource tests", () => {
 
     let api: MamoriService;
     let grantee = "test_apiuser._datasource" + testbatch;
-    let granteepw = "J{J'vpKs!$n3213W6(6A,4_vdQ'}D"
-    let cluster_nodes = [];
+    let granteepw = DEFAULT_GRANTEE_PASSWORD;
+    let cluster_nodes: any[] = [];
 
     beforeAll(async () => {
-        //console.log("login %s %s", host, username);
-        api = new MamoriService(host, INSECURE);
-        await api.login(username, password);
-
-        await io_utils.ignoreError(api.delete_user(grantee));
-        await api.create_user({
-            username: grantee,
-            password: granteepw,
-            fullname: grantee,
-            identified_by: "password",
-            email: "test@test.test"
-        }).catch(e => {
-            fail(io_utils.handleAPIException(e));
-        });
+        api = await adminLogin();
+        await createGranteeUser(api, grantee, granteepw);
 
         let resp: any = await api.select("call cluster_nodes()");
         //  console.info(resp);
@@ -50,30 +49,9 @@ describe("datasource tests", () => {
     });
 
     afterAll(async () => {
-        await api.delete_user(grantee);
+        await deleteGranteeUser(api, grantee);
         await api.logout();
     });
-
-    async function wait_for_datasource_to_stabilize(name: string) {
-        if (cluster_nodes.length > 1) {
-
-            let counter = 10;
-            while (counter > 0) {
-                let results = await io_utils.noThrow(io_datasource.Datasource.read(api, name));
-                //console.info("reading datasource: %o: %o", name, results);
-                if (results && results.available === "true" && Number(results.available_count) === cluster_nodes.length) {
-                    return results;
-                }
-
-                helper.sleep(1000);
-                counter--;
-            }
-
-            return null;
-        }
-
-        return await io_utils.noThrow(io_datasource.Datasource.read(api, name));
-    }
 
     dbtest('datasource 001', async () => {
         let dsName = "test_local_pg" + testbatch;
@@ -90,7 +68,7 @@ describe("datasource tests", () => {
         expect(res).toSucceed()
         try {
             //
-            let results = await wait_for_datasource_to_stabilize(dsName);
+            let results = await waitForDatasourceReady(api, dsName, { clusterNodes: cluster_nodes });
             expect(results).not.toBeFalsy();
             expect(results.available).toBe("true");
             expect(results.status).toBeNull();
@@ -117,19 +95,13 @@ describe("datasource tests", () => {
     dbtest('datasource tags - add/remove and cascade on delete', async () => {
         const dsName = 'test_ds_tags_' + testbatch;
         const tagName = 'test_ds_tag_' + testbatch;
-        const ds = new io_datasource.Datasource(dsName);
-        await io_utils.ignoreError(ds.delete(api));
+        await deleteDatasource(api, dsName);
         const existingTag = await io_utils.ignoreError(io_tag.Tag.getByName(api, tagName));
         if (existingTag && existingTag.id) {
             await io_utils.ignoreError(existingTag.delete(api));
         }
 
-        ds.ofType('POSTGRESQL', 'postgres')
-            .at(dbHost, Number(dbPort))
-            .withCredentials(dbUsername, dbPassword)
-            .withDatabase('mamorisys')
-            .withConnectionProperties('allowEncodingChanges=true;defaultNchar=true');
-        expect(await io_utils.noThrow(ds.create(api))).toSucceed();
+        const ds = await createPostgresDatasource(api, dsName);
 
         const tag = new io_tag.Tag(tagName);
         expect(await io_utils.noThrow(tag.create(api))).toSucceed();
@@ -186,33 +158,17 @@ describe("datasource tests", () => {
         let uName = 'T002' + grantee;
 
         let dsName = "test_002_local_pg" + testbatch;
-        let ds = new io_datasource.Datasource(dsName);
-        await io_utils.ignoreError(ds.delete(api));
-        ds.ofType("POSTGRESQL", 'postgres')
-            .at(dsHost, dsport)
-            .withCredentials(dsUser, dsDBPW)
-            .withDatabase(dsDB);
-        let res = await io_utils.noThrow(ds.create(api));
-        expect(res).toSucceed();
+        let ds = await createPostgresDatasource(api, dsName, { host: dsHost, port: dsport, username: dsUser, password: dsDBPW, database: dsDB });
         try {
-            expect(await wait_for_datasource_to_stabilize(dsName)).not.toBeFalsy();
+            expect(await waitForDatasourceReady(api, dsName, { clusterNodes: cluster_nodes })).not.toBeFalsy();
 
             //CREATE THE USER
-            await io_utils.ignoreError(api.delete_user(uName));
-            let r1 = await io_utils.noThrow(api.create_user({
-                username: uName,
-                password: granteepw,
-                fullname: grantee,
-                identified_by: "password",
-                email: "test@test.test"
-            }));
-            expect(r1).toSucceed();
+            await createGranteeUser(api, uName, granteepw);
 
             await api.select("grant create user on " + dsName + " to " + uName);
             await api.select("grant drop user on " + dsName + " to " + uName);
             //ADD CREDENTIAL
-            let ccred = await io_utils.noThrow(ds.addCredential(api, uName, dsUser, dsDBPW));
-            expect(ccred).toSucceed();
+            await addDsCredential(api, ds, uName, { username: dsUser, password: dsDBPW });
             //SET PERMISSIONS
             await setPassthroughPermissions(api, uName, dsName);
             let apiU = await helper.DBHelper.preparePassthroughSession(host, uName, granteepw, dsName);
@@ -233,10 +189,7 @@ describe("datasource tests", () => {
 
                 //MAKE NEW ROLE & GRANT TO GRANTEE
                 let rName = dsName + "_002_role" + testbatch;
-                let dsRole = new io_role.Role(rName);
-                await io_utils.ignoreError(dsRole.delete(api));
-                let r4 = await io_utils.noThrow(dsRole.create(api));
-                expect(r4).toSucceed();
+                let dsRole = await createTestRole(api, rName);
                 let r5 = await io_utils.noThrow(dsRole.grantTo(api, uName, false));
                 expect(r5).toSucceed();
                 //MAKE NEW DATA SOURCE using USER1
@@ -250,7 +203,7 @@ describe("datasource tests", () => {
                 let r6 = await io_utils.noThrow(ds2.create(api));
                 expect(r6).toSucceed();
                 try {
-                    expect(await wait_for_datasource_to_stabilize("A" + dsName)).not.toBeFalsy();
+                    expect(await waitForDatasourceReady(api, "A" + dsName, { clusterNodes: cluster_nodes })).not.toBeFalsy();
                     let r9 = await io_utils.noThrow(ds2.validateCredential(api, grantee, loginU1, pw));
                     //console.log(r9);
                     expect(r9).not.toSucceed();
@@ -269,8 +222,8 @@ describe("datasource tests", () => {
             }
         } finally {
             //CLEAN UP
-            await io_utils.ignoreError(ds.delete(api));
-            await io_utils.ignoreError(api.delete_user(uName));
+            await deleteDatasource(api, dsName);
+            await deleteGranteeUser(api, uName);
         }
     });
 
@@ -284,29 +237,13 @@ describe("datasource tests", () => {
         let uName = 'T003' + grantee;
 
         let dsName = "test_003_local_pg" + testbatch;
-        let ds = new io_datasource.Datasource(dsName);
-        await io_utils.ignoreError(ds.delete(api));
-        ds.ofType("POSTGRESQL", 'postgres')
-            .at(dsHost, dsport)
-            .withCredentials(dsUser, dsDBPW)
-            .withDatabase(dsDB);
-        let res = await io_utils.noThrow(ds.create(api));
-        expect(res).toSucceed();
+        let ds = await createPostgresDatasource(api, dsName, { host: dsHost, port: dsport, username: dsUser, password: dsDBPW, database: dsDB });
         try {
-            expect(await wait_for_datasource_to_stabilize(dsName)).not.toBeFalsy();
+            expect(await waitForDatasourceReady(api, dsName, { clusterNodes: cluster_nodes })).not.toBeFalsy();
             //CREATE THE USER
-            await io_utils.ignoreError(api.delete_user(uName));
-            let r1 = await io_utils.noThrow(api.create_user({
-                username: uName,
-                password: granteepw,
-                fullname: grantee,
-                identified_by: "password",
-                email: "test@test.test"
-            }));
-            expect(r1).toSucceed();
+            await createGranteeUser(api, uName, granteepw);
             //ADD CREDENTIAL
-            let ccred = await io_utils.noThrow(ds.addCredential(api, uName, dsUser, dsDBPW));
-            expect(ccred).toSucceed();
+            await addDsCredential(api, ds, uName, { username: dsUser, password: dsDBPW });
             //DISABLE DS
             let r = await io_utils.noThrow(ds.update(api, { enabled: false }));
             expect(r).toSucceed();
@@ -314,8 +251,8 @@ describe("datasource tests", () => {
             expect(r2).toSucceed();
         } finally {
             //CLEAN UP
-            await io_utils.ignoreError(ds.delete(api));
-            await io_utils.ignoreError(api.delete_user(uName));
+            await deleteDatasource(api, dsName);
+            await deleteGranteeUser(api, uName);
         }
     });
 
@@ -329,29 +266,13 @@ describe("datasource tests", () => {
         let uName = 'T004' + grantee;
         let dsName = "test_004_local_pg" + testbatch;
 
-        let ds = new io_datasource.Datasource(dsName);
-        await io_utils.ignoreError(ds.delete(api));
-        ds.ofType("POSTGRESQL", 'postgres')
-            .at(dsHost, dsport)
-            .withCredentials(dsUser, dsDBPW)
-            .withDatabase(dsDB);
-        let res = await io_utils.noThrow(ds.create(api));
-        expect(res).toSucceed();
+        let ds = await createPostgresDatasource(api, dsName, { host: dsHost, port: dsport, username: dsUser, password: dsDBPW, database: dsDB });
         try {
-            expect(await wait_for_datasource_to_stabilize(dsName)).not.toBeFalsy();
+            expect(await waitForDatasourceReady(api, dsName, { clusterNodes: cluster_nodes })).not.toBeFalsy();
             //CREATE THE USER
-            await io_utils.ignoreError(api.delete_user(uName));
-            let r1 = await io_utils.noThrow(api.create_user({
-                username: uName,
-                password: granteepw,
-                fullname: grantee,
-                identified_by: "password",
-                email: "test@test.test"
-            }));
-            expect(r1).toSucceed();
+            await createGranteeUser(api, uName, granteepw);
             //ADD CREDENTIAL
-            let ccred = await io_utils.noThrow(ds.addCredential(api, uName, dsUser, dsDBPW));
-            expect(ccred).toSucceed();
+            await addDsCredential(api, ds, uName, { username: dsUser, password: dsDBPW });
 
             //SET PERMISSIONS
             await api.select("grant create user on " + dsName + " to " + uName);
@@ -383,7 +304,7 @@ describe("datasource tests", () => {
                     .withPasswordPolicy("30", "");
                 let r6 = await io_utils.noThrow(ds2.create(api));
                 expect(r6).toSucceed();
-                expect(await wait_for_datasource_to_stabilize("A" + dsName)).not.toBeFalsy();
+                expect(await waitForDatasourceReady(api, "A" + dsName, { clusterNodes: cluster_nodes })).not.toBeFalsy();
                 let r9 = await io_utils.noThrow(ds2.validateCredential(api, grantee, loginU1, pw));
                 //console.log(r9);
                 expect(r9).not.toSucceed();
@@ -400,8 +321,8 @@ describe("datasource tests", () => {
             }
         } finally {
             //CLEAN UP
-            await io_utils.ignoreError(ds.delete(api));
-            await io_utils.ignoreError(api.delete_user(uName));
+            await deleteDatasource(api, dsName);
+            await deleteGranteeUser(api, uName);
         }
     });
 
@@ -424,7 +345,7 @@ describe("datasource tests", () => {
         let res = await io_utils.noThrow(ds.create(api));
         expect(res).toSucceed();
         try {
-            expect(await wait_for_datasource_to_stabilize(dsName)).not.toBeFalsy();
+            expect(await waitForDatasourceReady(api, dsName, { clusterNodes: cluster_nodes })).not.toBeFalsy();
             //
             let r2 = await io_utils.noThrow(io_db_credential.DBCredential.getByName(api, ds.name, dsDef.uname, "@"));
             expect(r2.auth_id).toBeDefined();
@@ -474,7 +395,7 @@ describe("datasource tests", () => {
         let res = await io_utils.noThrow(ds.create(api));
         expect(res).toSucceed();
         try {
-            expect(await wait_for_datasource_to_stabilize(dsName)).not.toBeFalsy();
+            expect(await waitForDatasourceReady(api, dsName, { clusterNodes: cluster_nodes })).not.toBeFalsy();
             let opt = { host: dsDef.host, port: dsDef.port, database: dsDef.sid, driver: dsDef.driver };
             //ds.at(dsDef.host, dsDef.port)
             //this.host = dsDef.host;
@@ -503,7 +424,7 @@ describe("datasource tests", () => {
         let res = await io_utils.noThrow(ds.create(api));
         expect(res).toSucceed();
         try {
-            expect(await wait_for_datasource_to_stabilize(dsName)).not.toBeFalsy();
+            expect(await waitForDatasourceReady(api, dsName, { clusterNodes: cluster_nodes })).not.toBeFalsy();
             let r2 = await io_utils.noThrow(io_db_credential.DBCredential.getByName(api, ds.name, dsDef.uname.toLowerCase(), "@"));
             expect(r2.auth_id).toBeDefined();
 

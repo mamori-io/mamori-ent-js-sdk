@@ -1,28 +1,26 @@
-import { MamoriService, io_https, io_utils, io_script, io_script_flow, io_permission, io_requestable_resource, io_role, io_datasource } from '../../api';
+import { MamoriService, io_utils, io_script, io_script_flow, io_permission, io_requestable_resource, io_role } from '../../api';
 import { TIME_UNIT } from '../../permission';
 import * as helper from '../../__utility__/test-helper';
+import {
+  adminLogin,
+  createGranteeUser,
+  deleteGranteeUser,
+  loginAs,
+  testbatch,
+  username,
+  DEFAULT_GRANTEE_PASSWORD,
+} from '../../__utility__/access-manage-test-helper';
+import {
+  dbEnvReady,
+  createPostgresDatasource,
+  addDsCredential,
+  deleteDatasource,
+  ensureSshLoginStub,
+  deleteSshLoginStub,
+} from '../../__utility__/ds';
 import '../../__utility__/jest/error_matcher';
 
-const testbatch = process.env.MAMORI_TEST_BATCH || '';
-const host = process.env.MAMORI_SERVER || '';
-const username = process.env.MAMORI_USERNAME || '';
-const password = process.env.MAMORI_PASSWORD || '';
-const dbUsername = process.env.MAMORI_DB_USERNAME || 'postgres';
-const dbPassword = process.env.MAMORI_DB_PASSWORD || '';
-const dbHost = process.env.MAMORI_DB_HOST || 'localhost';
-const dbPort = process.env.MAMORI_DB_PORT || '54321';
-const dbName = process.env.MAMORI_DB_NAME || 'mamorisys';
-
-const INSECURE = new io_https.Agent({ rejectUnauthorized: false });
-const sqlCatalogTest = dbPassword ? test : test.skip;
-
-function addSshLoginSql(name: string): string {
-  return (
-    "call add_ssh_login('" +
-    name +
-    "', 'ssh://user@127.0.0.1', null, '', '', '30')"
-  );
-}
+const sqlCatalogTest = dbEnvReady ? test : test.skip;
 
 describe('script execute permission tests', () => {
   let api: MamoriService;
@@ -33,22 +31,14 @@ describe('script execute permission tests', () => {
   const flowName = 'test_script_flow_perm_' + testbatch;
   const flowScript = 'test_script_flow_perm_s_' + testbatch;
   const grantee = 'test_script_user_' + testbatch;
-  const granteepw = "J{J'vpKsn3213W6(6A,4_vdQ'}D";
+  const granteepw = DEFAULT_GRANTEE_PASSWORD;
   const sqlDsName = 'test_script_perm_ds_' + testbatch;
 
   beforeAll(async () => {
-    api = new MamoriService(host, INSECURE);
-    await api.login(username, password);
+    api = await adminLogin();
 
     await cleanup();
-    await io_utils.ignoreError(api.delete_user(grantee));
-    await api.create_user({
-      username: grantee,
-      password: granteepw,
-      fullname: grantee,
-      identified_by: 'password',
-      email: 'test@test.test',
-    });
+    await createGranteeUser(api, grantee, granteepw);
 
     const script = new io_script.Script(scriptName, 'MAMORI', '')
       .withBody('parameters.out.set("ok", "yes-" + parameters.in.get("x"));')
@@ -70,20 +60,10 @@ describe('script execute permission tests', () => {
     ]);
     expect(await io_utils.noThrow(flow.create(api))).toSucceed();
 
-    // Self-contained SQL fixture (same pattern as crud/db-credential + datasource.addCredential).
-    // Skipped at test registration when MAMORI_DB_PASSWORD is unset — never silently pass.
-    if (dbPassword) {
-      const ds = new io_datasource.Datasource(sqlDsName);
-      await io_utils.ignoreError(ds.delete(api));
-      ds.ofType('POSTGRESQL', 'postgres')
-        .at(dbHost, Number(dbPort))
-        .withCredentials(dbUsername, dbPassword)
-        .withDatabase(dbName)
-        .withConnectionProperties('allowEncodingChanges=true;defaultNchar=true');
-      expect(await io_utils.noThrow(ds.create(api))).toSucceed();
-      expect(
-        await io_utils.noThrow(ds.addCredential(api, username, dbUsername, dbPassword)),
-      ).toSucceed();
+    // Self-contained SQL fixture. Skipped at registration when MAMORI_DB_PASSWORD is unset.
+    if (dbEnvReady) {
+      await createPostgresDatasource(api, sqlDsName);
+      await addDsCredential(api, sqlDsName, username);
 
       const sqlScript = new io_script.Script(sqlScriptName, 'SQL', 'select 1 as n')
         .withTarget('SQL', sqlDsName)
@@ -92,9 +72,7 @@ describe('script execute permission tests', () => {
       expect(await io_utils.noThrow(sqlScript.create(api))).toSucceed();
     }
 
-    await io_utils.ignoreError(api.select("call delete_ssh_login('" + sshLogin + "')"));
-    const made = await io_utils.noThrow(api.select(addSshLoginSql(sshLogin)));
-    expect(made.errors).not.toBe(true);
+    await ensureSshLoginStub(api, sshLogin);
     const sshScript = new io_script.Script(sshScriptName, 'SSH', 'echo ok')
       .withTarget('SSH', sshLogin)
       .withKickoffCmd('/bin/bash -s')
@@ -104,7 +82,7 @@ describe('script execute permission tests', () => {
 
   afterAll(async () => {
     await cleanup();
-    await io_utils.ignoreError(api.delete_user(grantee));
+    await deleteGranteeUser(api, grantee);
     await api.logout();
   });
 
@@ -119,8 +97,8 @@ describe('script execute permission tests', () => {
         await io_utils.ignoreError(s.delete(api));
       }
     }
-    await io_utils.ignoreError(api.select("call delete_ssh_login('" + sshLogin + "')"));
-    await io_utils.ignoreError(new io_datasource.Datasource(sqlDsName).delete(api));
+    await deleteSshLoginStub(api, sshLogin);
+    await deleteDatasource(api, sqlDsName);
   }
 
   async function assertGrantListRevoke(resourceName: string): Promise<void> {
@@ -133,8 +111,7 @@ describe('script execute permission tests', () => {
       .grantee(grantee);
     expect((await io_utils.noThrow(perm.grant(api))).errors).toBe(false);
 
-    const userApi = new MamoriService(host, INSECURE);
-    await userApi.login(grantee, granteepw);
+    const userApi = await loginAs(grantee, granteepw);
     const listed = await io_utils.noThrow(io_script.Script.list(userApi));
     expect(Array.isArray(listed)).toBe(true);
     expect(listed.map((r: any) => r.name)).toContain(resourceName);
@@ -146,8 +123,7 @@ describe('script execute permission tests', () => {
       )).errors,
     ).toBe(false);
 
-    const userApi2 = new MamoriService(host, INSECURE);
-    await userApi2.login(grantee, granteepw);
+    const userApi2 = await loginAs(grantee, granteepw);
     const listed2 = await io_utils.noThrow(io_script.Script.list(userApi2));
     const names = Array.isArray(listed2) ? listed2.map((r: any) => r.name) : [];
     expect(names).not.toContain(resourceName);
@@ -168,8 +144,7 @@ describe('script execute permission tests', () => {
     const granted = await io_utils.noThrow(perm.grant(api));
     expect(granted.errors).toBe(false);
 
-    const userApi = new MamoriService(host, INSECURE);
-    await userApi.login(grantee, granteepw);
+    const userApi = await loginAs(grantee, granteepw);
 
     const script = new io_script.Script(scriptName);
     const run = await io_utils.noThrow(script.run(userApi, { x: 'user' }));
@@ -189,8 +164,7 @@ describe('script execute permission tests', () => {
     );
     expect(revoked.errors).toBe(false);
 
-    const userApi2 = new MamoriService(host, INSECURE);
-    await userApi2.login(grantee, granteepw);
+    const userApi2 = await loginAs(grantee, granteepw);
     const denied = await io_utils.noThrow(script.run(userApi2, { x: 'nope' }));
     const deniedOk =
       denied?.errors === true ||
@@ -209,35 +183,70 @@ describe('script execute permission tests', () => {
     await io_utils.ignoreError(perm.revoke(api));
     expect((await io_utils.noThrow(perm.grant(api))).errors).toBe(false);
 
-    const userApi = new MamoriService(host, INSECURE);
-    await userApi.login(grantee, granteepw);
+    const userApi = await loginAs(grantee, granteepw);
 
     const flow = new io_script_flow.ScriptFlow(flowName);
     const run = await io_utils.noThrow(flow.run(userApi, {}));
     expect(run.success).toBe(true);
 
     await userApi.logout();
+
     expect((await io_utils.noThrow(perm.revoke(api))).errors).toBe(false);
   });
 
   test('MSQL GRANT EXECUTE SCRIPT ON syntax', async () => {
-    const sql =
-      "GRANT EXECUTE SCRIPT ON \"" +
-      scriptName +
-      "\" TO \"" +
-      grantee +
-      "\" VALID FOR 15 MINUTES";
-    const r = await io_utils.noThrow(api.select(sql));
-    expect(r.errors).not.toBe(true);
+    await io_utils.ignoreError(
+      new io_permission.ScriptPermission().resource(scriptName).grantee(grantee).revoke(api),
+    );
+    // Grammar: GRANT EXECUTE SCRIPT ON <name> TO <grantee> (keywords, not quoted privilege).
+    const grantSql =
+      'GRANT EXECUTE SCRIPT ON "' + scriptName + '" TO ' + grantee;
+    const grantResult = await io_utils.noThrow(api.select(grantSql));
+    // #region agent log
+    {
+      const payload = {
+        sessionId: 'a9b705',
+        runId: process.env.DEBUG_RUN_ID || 'script-msql',
+        hypothesisId: 'H1',
+        location: 'permissions.script.ts:MSQL-grant',
+        message: 'MSQL EXECUTE SCRIPT grant result',
+        data: {
+          grantSql,
+          errors: grantResult && (grantResult as any).errors,
+          message: grantResult && String((grantResult as any).message || '').slice(0, 200),
+          isArray: Array.isArray(grantResult),
+        },
+        timestamp: Date.now(),
+      };
+      try {
+        require('fs').appendFileSync(
+          '/vagrant/dm/.cursor/debug-a9b705.log',
+          JSON.stringify(payload) + '\n',
+        );
+      } catch (_e) { /* ignore */ }
+      fetch('http://localhost:7717/ingest/d9613878-9a76-46e3-9c79-0350bdc432a9', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': 'a9b705' },
+        body: JSON.stringify(payload),
+      }).catch(() => {});
+    }
+    // #endregion
+    expect(grantResult).toSucceed();
 
-    const revokeSql =
-      "REVOKE EXECUTE SCRIPT ON \"" + scriptName + "\" FROM \"" + grantee + "\"";
-    const r2 = await io_utils.noThrow(api.select(revokeSql));
-    expect(r2.errors).not.toBe(true);
+    const userApi = await loginAs(grantee, granteepw);
+    const listed = await io_utils.noThrow(io_script.Script.list(userApi));
+    expect(listed.map((r: any) => r.name)).toContain(scriptName);
+    await userApi.logout();
+
+    expect(
+      await io_utils.noThrow(
+        api.select('REVOKE EXECUTE SCRIPT ON "' + scriptName + '" FROM ' + grantee),
+      ),
+    ).toSucceed();
   });
 
   test('script requestable create/delete', async () => {
-    const policyName = 'test_script_rsc_policy_' + testbatch;
+    const policyName = 'test_script_req_pol_' + testbatch;
     const endorsementRole = 'test_role_for_' + policyName;
     const policy = await helper.Policy.setupResourcePolicy(api, endorsementRole, policyName);
 

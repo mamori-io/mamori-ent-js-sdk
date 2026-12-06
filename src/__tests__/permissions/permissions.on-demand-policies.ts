@@ -2,6 +2,7 @@ import { MamoriService, io_utils } from '../../api';
 import {
     adminLogin,
     createGranteeUser,
+    deleteGranteeUser,
     failureText,
     grantRevokeListManage,
     loginAs,
@@ -52,7 +53,7 @@ describe("on-demand policy list and manage permissions", () => {
         await io_utils.ignoreError(api.select(dropProcedureSql(fixture)));
         await io_utils.ignoreError(api.select(dropProcedureSql(created)));
         await io_utils.ignoreError(api.select("call drop_policy('" + masking + "')"));
-        await io_utils.ignoreError(api.delete_user(grantee));
+        await deleteGranteeUser(api, grantee);
         await api.logout();
     });
 

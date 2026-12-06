@@ -1,49 +1,39 @@
 import { MamoriService } from '../../api';
-import * as https from 'https';
+import {
+    DEFAULT_GRANTEE_PASSWORD,
+    adminLogin,
+    createGranteeUser,
+    deleteGranteeUser,
+    loginAs,
+    testbatch,
+    username,
+} from '../../__utility__/access-manage-test-helper';
 import { Role } from '../../role';
 import { Tag } from '../../tag';
 import { DatasourcePermission, DB_PERMISSION, TIME_UNIT } from '../../permission';
-import { handleAPIException, noThrow, ignoreError, FILTER_OPERATION } from '../../utils';
+import { noThrow, ignoreError, FILTER_OPERATION } from '../../utils';
 import '../../__utility__/jest/error_matcher';
 
-const testbatch = process.env.MAMORI_TEST_BATCH || '';
-const host = process.env.MAMORI_SERVER || '';
-const username = process.env.MAMORI_USERNAME || '';
-const password = process.env.MAMORI_PASSWORD || '';
-
-const INSECURE = new https.Agent({ rejectUnauthorized: false });
 
 describe("role tests", () => {
 
     let api: MamoriService;
     let apiAsAPIUser: MamoriService;
     let grantee = "test_roles_user." + testbatch;
-    let granteepw = "J{J'vpKs!$nW6(6A,4!98712_vdQ'}D"
+    let granteepw = DEFAULT_GRANTEE_PASSWORD;
 
     beforeAll(async () => {
-        //console.log("login %s %s", host, username);
-        api = new MamoriService(host, INSECURE);
-        await api.login(username, password);
+        api = await adminLogin();
 
-        await ignoreError(api.delete_user(grantee));
-        await api.create_user({
-            username: grantee,
-            password: granteepw,
-            fullname: grantee,
-            identified_by: "password",
-            email: "test@test.test"
-        }).catch(e => {
-            fail(handleAPIException(e));
-        })
+        await createGranteeUser(api, grantee, granteepw);
 
-        apiAsAPIUser = new MamoriService(host, INSECURE);
-        await apiAsAPIUser.login(grantee, granteepw);
+        apiAsAPIUser = await loginAs(grantee, granteepw);
 
     });
 
     afterAll(async () => {
         await apiAsAPIUser.logout();
-        await api.delete_user(grantee);
+        await deleteGranteeUser(api, grantee);
         await api.logout();
     });
 
