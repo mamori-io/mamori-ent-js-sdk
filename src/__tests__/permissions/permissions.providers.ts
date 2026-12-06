@@ -1,12 +1,15 @@
 import { MamoriService, io_utils } from '../../api';
 import {
     adminLogin,
+    assertAdminPermissionGrant,
     createGranteeUser,
     deleteGranteeUser,
     failureText,
+    grantListManageOn,
     grantRevokeListManage,
     loginAs,
     namesOf,
+    revokeListManageOn,
     testbatch,
     DEFAULT_GRANTEE_PASSWORD,
 } from '../../__utility__/access-manage-test-helper';
@@ -85,6 +88,25 @@ describe("provider list and manage permissions", () => {
 
         await io_utils.ignoreError(granteeApi.logout());
         await io_utils.noThrow(api.select("revoke 'list providers' from " + grantee));
+    });
+
+    test('list providers ON named uses provider_visibility without SOE', async () => {
+        expect(await grantListManageOn(api, "list", "providers", fixture, grantee)).toSucceed();
+        await assertAdminPermissionGrant(api, grantee, "LIST PROVIDERS", fixture);
+
+        let granteeApi = await loginAs(grantee, granteepw);
+        try {
+            let rows = await io_utils.noThrow(
+                granteeApi.select("select provider_name from SYS.AUTHENTICATION_PROVIDERS"),
+            );
+            expect(rows).toSucceed();
+            expect(providerNamesOf(rows)).toContain(fixture.toLowerCase());
+            // Named LIST must not expose every provider.
+            expect(providerNamesOf(rows).indexOf("password")).toBe(-1);
+        } finally {
+            await io_utils.ignoreError(granteeApi.logout());
+            expect(await revokeListManageOn(api, "list", "providers", fixture, grantee)).toSucceed();
+        }
     });
 
     test('manage providers can create, alter, and drop a provider but cannot set the default', async () => {

@@ -109,6 +109,18 @@ describe("datasource list and manage permissions", () => {
         let rows = await io_utils.noThrow(granteeApi.select("select systemname from SYS.DATASOURCES"));
         expect(rows).toSucceed();
         expect(datasourceNamesOf(rows)).toContain(fixture.toLowerCase());
+
+        // Systems grid joins DATASOURCE_STATUS; must not SOE on ON-named LIST.
+        let grid: any = await io_utils.noThrow(
+            granteeApi.callAPI("PUT", "/v1/search/datasources", {
+                usersystems: "true",
+                skip: 0,
+                take: 50,
+            }),
+        );
+        expect(grid && grid.errors).not.toBe(true);
+        expect(Array.isArray(grid.data)).toBe(true);
+
         let createdResult = await io_utils.noThrow(granteeApi.select(createDatasourceSql(created)));
         expect(createdResult).not.toSucceed();
         await io_utils.ignoreError(granteeApi.logout());

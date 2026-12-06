@@ -1,11 +1,14 @@
 import { MamoriService, io_utils } from '../../api';
 import {
     adminLogin,
+    assertAdminPermissionGrant,
     createGranteeUser,
     deleteGranteeUser,
     failureText,
+    grantListManageOn,
     grantRevokeListManage,
     loginAs,
+    revokeListManageOn,
     rowField,
     testbatch,
     DEFAULT_GRANTEE_PASSWORD,
@@ -80,6 +83,38 @@ describe("on-demand policy list and manage permissions", () => {
 
         await io_utils.ignoreError(granteeApi.logout());
         await io_utils.noThrow(api.select("revoke 'list on-demand policies' from " + grantee));
+    });
+
+    test('list on-demand policies ON named uses procedure_visibility without SOE', async () => {
+        expect(await grantListManageOn(api, "list", "on-demand policies", fixture, grantee)).toSucceed();
+        await assertAdminPermissionGrant(api, grantee, "LIST ON-DEMAND POLICIES", fixture);
+
+        let granteeApi = await loginAs(grantee, granteepw);
+        try {
+            let rows = await io_utils.noThrow(granteeApi.select("select name from SYS.PROCEDURES"));
+            expect(rows).toSucceed();
+            let names = (Array.isArray(rows) ? rows : []).map((row) =>
+                String(rowField(row, "name")).toLowerCase(),
+            );
+            expect(names).toContain(fixture.toLowerCase());
+
+            // Related catalogs must resolve via the same TVF (no multi-tree SOE).
+            let opts = await io_utils.noThrow(
+                granteeApi.select(
+                    "select count(*) as cnt from SYS.PROCEDURE_OPTIONS o" +
+                        " join SYS.PROCEDURES p on p.id = o.procedure_id" +
+                        " where lower(p.name) = lower('" +
+                        fixture.replace(/'/g, "''") +
+                        "')",
+                ),
+            );
+            expect(opts).toSucceed();
+        } finally {
+            await io_utils.ignoreError(granteeApi.logout());
+            expect(
+                await revokeListManageOn(api, "list", "on-demand policies", fixture, grantee),
+            ).toSucceed();
+        }
     });
 
     test('manage on-demand policies can change procedures but cannot create a data policy or execute one', async () => {
