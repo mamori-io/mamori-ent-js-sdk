@@ -3,7 +3,7 @@ import {
     adminLogin,
     createGranteeUser,
     failureText,
-    grantRevokeAccessManage,
+    grantRevokeListManage,
     loginAs,
     namesOf,
     testbatch,
@@ -32,7 +32,7 @@ async function providerRows(api: MamoriService, name: string): Promise<any[]> {
     return Array.isArray(rows) ? rows : [];
 }
 
-describe("provider access and manage permissions", () => {
+describe("provider list and manage permissions", () => {
 
     let api: MamoriService;
     let grantee = "test_provider_perm_" + testbatch;
@@ -63,13 +63,13 @@ describe("provider access and manage permissions", () => {
     });
 
     test('quoted and unquoted provider permissions grant and other quoted names stay role grants', async () => {
-        await grantRevokeAccessManage(api, "providers", grantee, {
+        await grantRevokeListManage(api, "providers", grantee, {
             bogusLabel: "not a provider permission",
         });
     });
 
-    test('access providers sees other providers and cannot create one', async () => {
-        expect(await io_utils.noThrow(api.select("grant 'access providers' to " + grantee))).toSucceed();
+    test('list providers sees other providers and cannot create one', async () => {
+        expect(await io_utils.noThrow(api.select("grant 'list providers' to " + grantee))).toSucceed();
 
         let granteeApi = await loginAs(grantee, granteepw);
 
@@ -83,7 +83,7 @@ describe("provider access and manage permissions", () => {
         expect(await providerRows(api, created)).toEqual([]);
 
         await io_utils.ignoreError(granteeApi.logout());
-        await io_utils.noThrow(api.select("revoke 'access providers' from " + grantee));
+        await io_utils.noThrow(api.select("revoke 'list providers' from " + grantee));
     });
 
     test('manage providers can create, alter, and drop a provider but cannot set the default', async () => {

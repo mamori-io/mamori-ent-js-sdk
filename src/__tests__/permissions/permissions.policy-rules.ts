@@ -3,7 +3,7 @@ import {
     adminLogin,
     createGranteeUser,
     failureText,
-    grantRevokeAccessManage,
+    grantRevokeListManage,
     loginAs,
     rowField,
     testbatch,
@@ -24,7 +24,7 @@ async function rulesByDescription(api: MamoriService, description: string): Prom
     return Array.isArray(rows) ? rows : [];
 }
 
-describe("connection policy access and manage permissions", () => {
+describe("connection policy list and manage permissions", () => {
 
     const CONNECTION_POSITION = 881001;
     const EXECUTE_POSITION = 881002;
@@ -68,13 +68,13 @@ describe("connection policy access and manage permissions", () => {
     });
 
     test('quoted and unquoted connection policy permissions grant and other quoted names stay role grants', async () => {
-        await grantRevokeAccessManage(api, "connection policies", grantee, {
+        await grantRevokeListManage(api, "connection policies", grantee, {
             bogusLabel: "not a connection policy permission",
         });
     });
 
-    test('access connection policies sees connection rules only and cannot create one', async () => {
-        expect(await io_utils.noThrow(api.select("grant 'access connection policies' to " + grantee))).toSucceed();
+    test('list connection policies sees connection rules only and cannot create one', async () => {
+        expect(await io_utils.noThrow(api.select("grant 'list connection policies' to " + grantee))).toSucceed();
 
         let granteeApi = await loginAs(grantee, granteepw);
 
@@ -90,7 +90,7 @@ describe("connection policy access and manage permissions", () => {
         expect(await rulesByDescription(api, created)).toEqual([]);
 
         await io_utils.ignoreError(granteeApi.logout());
-        await io_utils.noThrow(api.select("revoke 'access connection policies' from " + grantee));
+        await io_utils.noThrow(api.select("revoke 'list connection policies' from " + grantee));
     });
 
     test('manage connection policies can change connection rules but not statement or reveal-secret rules', async () => {
@@ -133,7 +133,7 @@ describe("connection policy access and manage permissions", () => {
 
 });
 
-describe("statement policy access and manage permissions", () => {
+describe("statement policy list and manage permissions", () => {
 
     const EXECUTE_POSITION = 882001;
     const CONNECTION_POSITION = 882002;
@@ -177,13 +177,13 @@ describe("statement policy access and manage permissions", () => {
     });
 
     test('quoted and unquoted statement policy permissions grant and other quoted names stay role grants', async () => {
-        await grantRevokeAccessManage(api, "statement policies", grantee, {
+        await grantRevokeListManage(api, "statement policies", grantee, {
             bogusLabel: "not a statement policy permission",
         });
     });
 
-    test('access statement policies sees execute rules only and cannot create one', async () => {
-        expect(await io_utils.noThrow(api.select("grant 'access statement policies' to " + grantee))).toSucceed();
+    test('list statement policies sees execute rules only and cannot create one', async () => {
+        expect(await io_utils.noThrow(api.select("grant 'list statement policies' to " + grantee))).toSucceed();
 
         let granteeApi = await loginAs(grantee, granteepw);
 
@@ -199,7 +199,7 @@ describe("statement policy access and manage permissions", () => {
         expect(await rulesByDescription(api, created)).toEqual([]);
 
         await io_utils.ignoreError(granteeApi.logout());
-        await io_utils.noThrow(api.select("revoke 'access statement policies' from " + grantee));
+        await io_utils.noThrow(api.select("revoke 'list statement policies' from " + grantee));
     });
 
     test('manage statement policies can change execute rules but not connection or reveal-secret rules', async () => {

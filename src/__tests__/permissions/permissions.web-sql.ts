@@ -2,16 +2,20 @@ import { MamoriService, io_utils } from '../../api';
 import {
     adminLogin,
     createGranteeUser,
-    grantRevokeAccessManage,
+    grantRevokeListManage,
     rowField,
     testbatch,
     DEFAULT_GRANTEE_PASSWORD,
 } from '../../__utility__/access-manage-test-helper';
 
+/** Permissions that must not be implied by MANAGE WEB SQL. */
 const ABSENT = [
     "WEB SQL EDITOR",
     "WEB EXPORT DATA",
     "WEB AUTO COMMIT",
+    "LIST WEB SQL",
+    "ACCESS WEB SQL",
+    "LIST DATASOURCES",
     "ACCESS DATASOURCES",
     "MANAGE DATASOURCES",
 ];
@@ -25,15 +29,15 @@ async function permissionTypes(api: MamoriService, grantee: string): Promise<str
     return rows.map((row) => String(rowField(row, "permissiontype")).toUpperCase());
 }
 
-async function expectGrantDoesNotImply(api: MamoriService, grantee: string, granted: string) {
+async function expectManageWebSqlOnly(api: MamoriService, grantee: string) {
     let types = await permissionTypes(api, grantee);
-    expect(types).toContain(granted);
+    expect(types).toContain("MANAGE WEB SQL");
     for (let name of ABSENT) {
         expect(types).not.toContain(name);
     }
 }
 
-describe("web sql access and manage permissions", () => {
+describe("web sql manage permissions", () => {
 
     let api: MamoriService;
     let grantee = "test_websql_perm_" + testbatch;
@@ -45,20 +49,22 @@ describe("web sql access and manage permissions", () => {
     });
 
     afterAll(async () => {
-        await io_utils.ignoreError(api.select("revoke access web sql from " + grantee));
         await io_utils.ignoreError(api.select("revoke manage web sql from " + grantee));
         await io_utils.ignoreError(api.delete_user(grantee));
         await api.logout();
     });
 
-    test('quoted and unquoted web sql permissions grant and other quoted names stay role grants', async () => {
-        await grantRevokeAccessManage(api, "web sql", grantee, {
+    test('list web sql is not a valid grant; manage web sql grants and does not imply other privileges', async () => {
+        expect(await io_utils.noThrow(
+            api.select("grant 'list web sql' to " + grantee))).not.toSucceed();
+        expect(await io_utils.noThrow(
+            api.select("grant list web sql to " + grantee))).not.toSucceed();
+
+        await grantRevokeListManage(api, "web sql", grantee, {
             bogusLabel: "not a web sql permission",
-            afterAccessGrant: async () => {
-                await expectGrantDoesNotImply(api, grantee, "ACCESS WEB SQL");
-            },
+            includeList: false,
             afterManageGrant: async () => {
-                await expectGrantDoesNotImply(api, grantee, "MANAGE WEB SQL");
+                await expectManageWebSqlOnly(api, grantee);
             },
         });
     });

@@ -3,7 +3,7 @@ import {
     adminLogin,
     createGranteeUser,
     failureText,
-    grantRevokeAccessManage,
+    grantRevokeListManage,
     loginAs,
     rowField,
     testbatch,
@@ -24,7 +24,7 @@ async function procedureRows(api: MamoriService, name: string): Promise<any[]> {
     return Array.isArray(rows) ? rows : [];
 }
 
-describe("on-demand policy access and manage permissions", () => {
+describe("on-demand policy list and manage permissions", () => {
 
     let api: MamoriService;
     let grantee = "test_od_pol_" + testbatch;
@@ -57,13 +57,13 @@ describe("on-demand policy access and manage permissions", () => {
     });
 
     test('quoted and unquoted on-demand policy permissions grant and other quoted names stay role grants', async () => {
-        await grantRevokeAccessManage(api, "on-demand policies", grantee, {
+        await grantRevokeListManage(api, "on-demand policies", grantee, {
             bogusLabel: "not an on-demand policy permission",
         });
     });
 
-    test('access on-demand policies sees procedures and cannot create one', async () => {
-        expect(await io_utils.noThrow(api.select("grant 'access on-demand policies' to " + grantee))).toSucceed();
+    test('list on-demand policies sees procedures and cannot create one', async () => {
+        expect(await io_utils.noThrow(api.select("grant 'list on-demand policies' to " + grantee))).toSucceed();
 
         let granteeApi = await loginAs(grantee, granteepw);
 
@@ -78,7 +78,7 @@ describe("on-demand policy access and manage permissions", () => {
         expect(await procedureRows(api, created)).toEqual([]);
 
         await io_utils.ignoreError(granteeApi.logout());
-        await io_utils.noThrow(api.select("revoke 'access on-demand policies' from " + grantee));
+        await io_utils.noThrow(api.select("revoke 'list on-demand policies' from " + grantee));
     });
 
     test('manage on-demand policies can change procedures but cannot create a data policy or execute one', async () => {

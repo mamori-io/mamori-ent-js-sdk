@@ -2,7 +2,7 @@ import { MamoriService, io_utils } from '../../api';
 import {
     adminLogin,
     createGranteeUser,
-    grantRevokeAccessManage,
+    grantRevokeListManage,
     loginAs,
     namesOf,
     testbatch,
@@ -41,7 +41,7 @@ async function remoteDesktopId(api: MamoriService, name: string): Promise<number
     return Number(id);
 }
 
-describe("remote desktop access and manage permissions", () => {
+describe("remote desktop list and manage permissions", () => {
 
     let api: MamoriService;
     let grantee = "test_rdp_perm_" + testbatch;
@@ -68,13 +68,13 @@ describe("remote desktop access and manage permissions", () => {
     });
 
     test('quoted and unquoted remote desktop permissions grant and other quoted names stay role grants', async () => {
-        await grantRevokeAccessManage(api, "remote desktops", grantee, {
+        await grantRevokeListManage(api, "remote desktops", grantee, {
             bogusLabel: "not a remote desktop permission",
         });
     });
 
-    test('access remote desktops sees other desktops and cannot create one', async () => {
-        expect(await io_utils.noThrow(api.select("grant 'access remote desktops' to " + grantee))).toSucceed();
+    test('list remote desktops sees other desktops and cannot create one', async () => {
+        expect(await io_utils.noThrow(api.select("grant 'list remote desktops' to " + grantee))).toSucceed();
 
         let granteeApi = await loginAs(grantee, granteepw);
 
@@ -87,7 +87,7 @@ describe("remote desktop access and manage permissions", () => {
         expect(await remoteDesktopExists(api, created)).toBe(false);
 
         await io_utils.ignoreError(granteeApi.logout());
-        await io_utils.noThrow(api.select("revoke 'access remote desktops' from " + grantee));
+        await io_utils.noThrow(api.select("revoke 'list remote desktops' from " + grantee));
     });
 
     test('manage remote desktops can add, update, and delete a desktop but cannot grant rdp', async () => {

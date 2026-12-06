@@ -1,10 +1,13 @@
 import { MamoriService, io_utils } from '../../api';
 import {
     adminLogin,
+    assertAdminPermissionGrant,
     createGranteeUser,
-    grantRevokeAccessManage,
+    grantListManageOn,
+    grantRevokeListManage,
     loginAs,
     namesOf,
+    revokeListManageOn,
     testbatch,
     DEFAULT_GRANTEE_PASSWORD,
 } from '../../__utility__/access-manage-test-helper';
@@ -31,7 +34,7 @@ async function expectDatasourceCreated(api: MamoriService, name: string) {
     }
 }
 
-describe("datasource access and manage permissions", () => {
+describe("datasource list and manage permissions", () => {
 
     let api: MamoriService;
     let grantee = "test_ds_perm_" + testbatch;
@@ -55,13 +58,13 @@ describe("datasource access and manage permissions", () => {
     });
 
     test('quoted and unquoted datasource permissions grant and other quoted names stay role grants', async () => {
-        await grantRevokeAccessManage(api, "datasources", grantee, {
+        await grantRevokeListManage(api, "datasources", grantee, {
             bogusLabel: "not a datasource permission",
         });
     });
 
-    test('access datasources sees other datasources and cannot create one', async () => {
-        expect(await io_utils.noThrow(api.select("grant 'access datasources' to " + grantee))).toSucceed();
+    test('list datasources sees other datasources and cannot create one', async () => {
+        expect(await io_utils.noThrow(api.select("grant 'list datasources' to " + grantee))).toSucceed();
 
         let granteeApi = await loginAs(grantee, granteepw);
 
@@ -74,7 +77,7 @@ describe("datasource access and manage permissions", () => {
         expect(await datasourceExists(api, created)).toBe(false);
 
         await io_utils.ignoreError(granteeApi.logout());
-        await io_utils.noThrow(api.select("revoke 'access datasources' from " + grantee));
+        await io_utils.noThrow(api.select("revoke 'list datasources' from " + grantee));
     });
 
     test('manage datasources can create and drop a datasource but cannot grant credential usage', async () => {
@@ -91,6 +94,37 @@ describe("datasource access and manage permissions", () => {
 
         await io_utils.ignoreError(granteeApi.logout());
         await io_utils.noThrow(api.select("revoke 'manage datasources' from " + grantee));
+    });
+
+    test('list and manage datasources accept ON * and ON named object with ADMIN scope', async () => {
+        expect(await grantListManageOn(api, "list", "datasources", "*", grantee)).toSucceed();
+        await assertAdminPermissionGrant(api, grantee, "LIST DATASOURCES", "*");
+        expect(await revokeListManageOn(api, "list", "datasources", "*", grantee)).toSucceed();
+
+        expect(await grantListManageOn(api, "list", "datasources", fixture, grantee)).toSucceed();
+        await assertAdminPermissionGrant(api, grantee, "LIST DATASOURCES", fixture);
+
+        let granteeApi = await loginAs(grantee, granteepw);
+        let rows = await io_utils.noThrow(granteeApi.select("select systemname from SYS.DATASOURCES"));
+        expect(rows).toSucceed();
+        expect(datasourceNamesOf(rows)).toContain(fixture.toLowerCase());
+        let createdResult = await io_utils.noThrow(granteeApi.select(createDatasourceSql(created)));
+        expect(createdResult).not.toSucceed();
+        await io_utils.ignoreError(granteeApi.logout());
+        expect(await revokeListManageOn(api, "list", "datasources", fixture, grantee)).toSucceed();
+
+        expect(await grantListManageOn(api, "manage", "datasources", fixture, grantee)).toSucceed();
+        await assertAdminPermissionGrant(api, grantee, "MANAGE DATASOURCES", fixture);
+        expect(await revokeListManageOn(api, "manage", "datasources", fixture, grantee)).toSucceed();
+
+        expect(await grantListManageOn(api, "manage", "datasources", "*", grantee)).toSucceed();
+        await assertAdminPermissionGrant(api, grantee, "MANAGE DATASOURCES", "*");
+        expect(await revokeListManageOn(api, "manage", "datasources", "*", grantee)).toSucceed();
+    });
+
+    test('global-only manage web sql rejects a named ON object', async () => {
+        expect(await grantListManageOn(api, "manage", "web sql", fixture, grantee)).not.toSucceed();
+        expect(await grantListManageOn(api, "list", "connection policies", fixture, grantee)).not.toSucceed();
     });
 
 });

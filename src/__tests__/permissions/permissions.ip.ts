@@ -2,7 +2,7 @@ import { MamoriService, io_utils } from '../../api';
 import {
     adminLogin,
     createGranteeUser,
-    grantRevokeAccessManage,
+    grantRevokeListManage,
     loginAs,
     namesOf,
     testbatch,
@@ -27,7 +27,7 @@ async function ipResourceExists(api: MamoriService, name: string): Promise<boole
     return ipNamesOf(await ipResourceRows(api, name)).includes(name.toLowerCase());
 }
 
-describe("ip resource access and manage permissions", () => {
+describe("ip resource list and manage permissions", () => {
 
     let api: MamoriService;
     let grantee = "test_ip_perm_" + testbatch;
@@ -54,13 +54,13 @@ describe("ip resource access and manage permissions", () => {
     });
 
     test('quoted and unquoted ip resource permissions grant and other quoted names stay role grants', async () => {
-        await grantRevokeAccessManage(api, "ip resources", grantee, {
+        await grantRevokeListManage(api, "ip resources", grantee, {
             bogusLabel: "not an ip resource permission",
         });
     });
 
-    test('access ip resources sees other resources and cannot create one', async () => {
-        expect(await io_utils.noThrow(api.select("grant 'access ip resources' to " + grantee))).toSucceed();
+    test('list ip resources sees other resources and cannot create one', async () => {
+        expect(await io_utils.noThrow(api.select("grant 'list ip resources' to " + grantee))).toSucceed();
 
         let granteeApi = await loginAs(grantee, granteepw);
 
@@ -73,7 +73,7 @@ describe("ip resource access and manage permissions", () => {
         expect(await ipResourceExists(api, created)).toBe(false);
 
         await io_utils.ignoreError(granteeApi.logout());
-        await io_utils.noThrow(api.select("revoke 'access ip resources' from " + grantee));
+        await io_utils.noThrow(api.select("revoke 'list ip resources' from " + grantee));
     });
 
     test('manage ip resources can create, alter, and drop a resource but cannot grant ip usage', async () => {

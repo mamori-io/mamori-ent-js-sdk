@@ -1,7 +1,7 @@
 import { MamoriService, io_https, io_utils } from "../api";
 import "./jest/error_matcher";
 
-/** Shared env / agent wiring for ACCESS/MANAGE permission suites. */
+/** Shared env / agent wiring for LIST/MANAGE permission suites. */
 export const testbatch = process.env.MAMORI_TEST_BATCH || "";
 export const host =
   process.env.MAMORI_LOCAL_SERVER || process.env.MAMORI_SERVER || "";
@@ -94,62 +94,136 @@ export async function loginAs(
   return client;
 }
 
-export type GrantRevokeAccessManageOptions = {
+/** Quote an ADMIN ON object name (* stays unquoted; other names are double-quoted). */
+export function quoteAdminObjectName(name: string): string {
+  const n = (name === undefined || name === null ? "" : String(name)).trim();
+  if (n === "" || n === "*") {
+    return "*";
+  }
+  return '"' + n.replace(/"/g, '""') + '"';
+}
+
+/**
+ * Assert a LIST/MANAGE grant is stored with ADMIN scope (and optional key_name).
+ * @param expectedKeyName omit to skip key_name; use null/"" for global (* / no ON)
+ */
+export async function assertAdminPermissionGrant(
+  api: MamoriService,
+  grantee: string,
+  permissionType: string,
+  expectedKeyName?: string | null,
+): Promise<void> {
+  const rows = await io_utils.noThrow(
+    api.select(
+      "select permissiontype, scope, key_name from SYS.PERMISSIONS" +
+        " where lower(grantee) = lower('" +
+        grantee +
+        "') and upper(permissiontype) = upper('" +
+        permissionType.replace(/'/g, "''") +
+        "')",
+    ),
+  );
+  if (!Array.isArray(rows) || rows.length === 0) {
+    throw new Error(
+      "expected stored grant " +
+        permissionType +
+        " for " +
+        grantee +
+        ": " +
+        JSON.stringify(rows),
+    );
+  }
+  const row = rows[0];
+  expect(String(rowField(row, "permissiontype")).toUpperCase()).toBe(
+    permissionType.toUpperCase(),
+  );
+  expect(String(rowField(row, "scope") || "").toUpperCase()).toBe("ADMIN");
+  if (expectedKeyName !== undefined) {
+    const key = rowField(row, "key_name");
+    const actual =
+      key === undefined || key === null ? "" : String(key).trim();
+    // Global grants may store null/empty or literal *.
+    if (expectedKeyName === null || expectedKeyName === "*") {
+      const normalized = actual.toLowerCase();
+      expect(normalized === "" || normalized === "*").toBe(true);
+    } else {
+      expect(actual.toLowerCase()).toBe(String(expectedKeyName).toLowerCase());
+    }
+  }
+}
+
+export type GrantRevokeListManageOptions = {
   /** Label used in the deliberate bogus quoted grant that must fail. */
   bogusLabel: string;
-  /** When false, only quoted access/manage grants are exercised (users suite). */
+  /** When false, only quoted list/manage grants are exercised (users suite). */
   includeUnquoted?: boolean;
-  /** Called after a successful access grant (before revoke). */
-  afterAccessGrant?: (api: MamoriService, style: "quoted" | "unquoted") => Promise<void>;
+  /** When false, skip LIST grants (MANAGE WEB SQL only). Default true. */
+  includeList?: boolean;
+  /** Called after a successful list grant (before revoke). */
+  afterListGrant?: (
+    api: MamoriService,
+    style: "quoted" | "unquoted",
+  ) => Promise<void>;
   /** Called after a successful manage grant (before revoke). */
-  afterManageGrant?: (api: MamoriService, style: "quoted" | "unquoted") => Promise<void>;
+  afterManageGrant?: (
+    api: MamoriService,
+    style: "quoted" | "unquoted",
+  ) => Promise<void>;
 };
 
 /**
  * Exercise quoted (and optionally unquoted) grant/revoke of
- * `access <noun>` / `manage <noun>`, plus a bogus quoted name that must fail.
+ * `list <noun>` / `manage <noun>`, plus a bogus quoted name that must fail.
+ * Successful LIST/MANAGE grants are asserted as ADMIN scope.
  */
-export async function grantRevokeAccessManage(
+export async function grantRevokeListManage(
   api: MamoriService,
   noun: string,
   grantee: string,
-  options: GrantRevokeAccessManageOptions,
+  options: GrantRevokeListManageOptions,
 ): Promise<void> {
   const includeUnquoted = options.includeUnquoted !== false;
+  const includeList = options.includeList !== false;
+  const listType = ("LIST " + noun).toUpperCase();
+  const manageType = ("MANAGE " + noun).toUpperCase();
 
   const bogusResult = await io_utils.noThrow(
     api.select("grant '" + options.bogusLabel + "' to " + grantee),
   );
   expect(bogusResult).not.toSucceed();
 
-  expect(
-    await io_utils.noThrow(
-      api.select("grant 'access " + noun + "' to " + grantee),
-    ),
-  ).toSucceed();
-  if (options.afterAccessGrant) {
-    await options.afterAccessGrant(api, "quoted");
-  }
-  expect(
-    await io_utils.noThrow(
-      api.select("revoke 'access " + noun + "' from " + grantee),
-    ),
-  ).toSucceed();
-
-  if (includeUnquoted) {
+  if (includeList) {
     expect(
       await io_utils.noThrow(
-        api.select("grant access " + noun + " to " + grantee),
+        api.select("grant 'list " + noun + "' to " + grantee),
       ),
     ).toSucceed();
-    if (options.afterAccessGrant) {
-      await options.afterAccessGrant(api, "unquoted");
+    await assertAdminPermissionGrant(api, grantee, listType);
+    if (options.afterListGrant) {
+      await options.afterListGrant(api, "quoted");
     }
     expect(
       await io_utils.noThrow(
-        api.select("revoke access " + noun + " from " + grantee),
+        api.select("revoke 'list " + noun + "' from " + grantee),
       ),
     ).toSucceed();
+
+    if (includeUnquoted) {
+      expect(
+        await io_utils.noThrow(
+          api.select("grant list " + noun + " to " + grantee),
+        ),
+      ).toSucceed();
+      await assertAdminPermissionGrant(api, grantee, listType);
+      if (options.afterListGrant) {
+        await options.afterListGrant(api, "unquoted");
+      }
+      expect(
+        await io_utils.noThrow(
+          api.select("revoke list " + noun + " from " + grantee),
+        ),
+      ).toSucceed();
+    }
   }
 
   expect(
@@ -157,6 +231,7 @@ export async function grantRevokeAccessManage(
       api.select("grant 'manage " + noun + "' to " + grantee),
     ),
   ).toSucceed();
+  await assertAdminPermissionGrant(api, grantee, manageType);
   if (options.afterManageGrant) {
     await options.afterManageGrant(api, "quoted");
   }
@@ -172,6 +247,7 @@ export async function grantRevokeAccessManage(
         api.select("grant manage " + noun + " to " + grantee),
       ),
     ).toSucceed();
+    await assertAdminPermissionGrant(api, grantee, manageType);
     if (options.afterManageGrant) {
       await options.afterManageGrant(api, "unquoted");
     }
@@ -179,4 +255,51 @@ export async function grantRevokeAccessManage(
       api.select("revoke manage " + noun + " from " + grantee),
     );
   }
+}
+
+/**
+ * Grant/revoke LIST or MANAGE with an ON clause (named object or *).
+ */
+export async function grantListManageOn(
+  api: MamoriService,
+  verb: "list" | "manage",
+  noun: string,
+  objectName: string,
+  grantee: string,
+): Promise<any> {
+  const on = quoteAdminObjectName(objectName);
+  return io_utils.noThrow(
+    api.select(
+      "grant '" +
+        verb +
+        " " +
+        noun +
+        "' on " +
+        on +
+        " to " +
+        grantee,
+    ),
+  );
+}
+
+export async function revokeListManageOn(
+  api: MamoriService,
+  verb: "list" | "manage",
+  noun: string,
+  objectName: string,
+  grantee: string,
+): Promise<any> {
+  const on = quoteAdminObjectName(objectName);
+  return io_utils.noThrow(
+    api.select(
+      "revoke '" +
+        verb +
+        " " +
+        noun +
+        "' on " +
+        on +
+        " from " +
+        grantee,
+    ),
+  );
 }

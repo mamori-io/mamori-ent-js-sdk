@@ -2,7 +2,7 @@ import { MamoriService, io_utils } from '../../api';
 import {
     adminLogin,
     createGranteeUser,
-    grantRevokeAccessManage,
+    grantRevokeListManage,
     loginAs,
     namesOf,
     testbatch,
@@ -13,7 +13,7 @@ function roleNamesOf(rows: any): string[] {
     return namesOf(rows, 'roleid', 'ROLEID');
 }
 
-describe("role access and manage permissions", () => {
+describe("role list and manage permissions", () => {
 
     let api: MamoriService;
     let grantee = "test_role_perm_" + testbatch;
@@ -33,13 +33,13 @@ describe("role access and manage permissions", () => {
     });
 
     test('quoted and unquoted role permissions grant and other quoted names stay role grants', async () => {
-        await grantRevokeAccessManage(api, "roles", grantee, {
+        await grantRevokeListManage(api, "roles", grantee, {
             bogusLabel: "not a role permission",
         });
     });
 
-    test('access roles sees other roles and cannot create one', async () => {
-        expect(await io_utils.noThrow(api.select("grant 'access roles' to " + grantee))).toSucceed();
+    test('list roles sees other roles and cannot create one', async () => {
+        expect(await io_utils.noThrow(api.select("grant 'list roles' to " + grantee))).toSucceed();
 
         let granteeApi = await loginAs(grantee, granteepw);
 
@@ -53,7 +53,7 @@ describe("role access and manage permissions", () => {
         expect(createdResult).not.toSucceed();
 
         await io_utils.ignoreError(granteeApi.logout());
-        await io_utils.noThrow(api.select("revoke 'access roles' from " + grantee));
+        await io_utils.noThrow(api.select("revoke 'list roles' from " + grantee));
     });
 
     test('manage roles can create and drop a role but cannot grant one', async () => {

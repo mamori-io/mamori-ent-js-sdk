@@ -3,7 +3,7 @@ import {
     adminLogin,
     createGranteeUser,
     failureText,
-    grantRevokeAccessManage,
+    grantRevokeListManage,
     loginAs,
     namesOf,
     rowField,
@@ -39,7 +39,7 @@ async function deleteSecretByName(api: MamoriService, name: string): Promise<voi
     }
 }
 
-describe("secret access and manage permissions", () => {
+describe("secret list and manage permissions", () => {
 
     let api: MamoriService;
     let grantee = "test_secret_perm_" + testbatch;
@@ -75,13 +75,13 @@ describe("secret access and manage permissions", () => {
     });
 
     test('quoted and unquoted secret permissions grant and other quoted names stay role grants', async () => {
-        await grantRevokeAccessManage(api, "secrets", grantee, {
+        await grantRevokeListManage(api, "secrets", grantee, {
             bogusLabel: "not a secret permission",
         });
     });
 
-    test('access secrets sees other secrets and cannot create one', async () => {
-        expect(await io_utils.noThrow(api.select("grant 'access secrets' to " + grantee))).toSucceed();
+    test('list secrets sees other secrets and cannot create one', async () => {
+        expect(await io_utils.noThrow(api.select("grant 'list secrets' to " + grantee))).toSucceed();
 
         let granteeApi = await loginAs(grantee, granteepw);
 
@@ -95,7 +95,7 @@ describe("secret access and manage permissions", () => {
         expect(await secretRows(api, created)).toEqual([]);
 
         await io_utils.ignoreError(granteeApi.logout());
-        await io_utils.noThrow(api.select("revoke 'access secrets' from " + grantee));
+        await io_utils.noThrow(api.select("revoke 'list secrets' from " + grantee));
     });
 
     test('manage secrets can create, update, and delete a secret but cannot reveal or grant secret usage', async () => {

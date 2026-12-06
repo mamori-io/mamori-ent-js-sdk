@@ -2,7 +2,7 @@ import { MamoriService, io_utils } from '../../api';
 import {
     adminLogin,
     createGranteeUser,
-    grantRevokeAccessManage,
+    grantRevokeListManage,
     loginAs,
     namesOf,
     testbatch,
@@ -37,7 +37,7 @@ async function sshLoginId(api: MamoriService, name: string): Promise<number> {
     return Number(id);
 }
 
-describe("ssh login access and manage permissions", () => {
+describe("ssh login list and manage permissions", () => {
 
     let api: MamoriService;
     let grantee = "test_ssh_perm_" + testbatch;
@@ -64,13 +64,13 @@ describe("ssh login access and manage permissions", () => {
     });
 
     test('quoted and unquoted ssh login permissions grant and other quoted names stay role grants', async () => {
-        await grantRevokeAccessManage(api, "ssh logins", grantee, {
+        await grantRevokeListManage(api, "ssh logins", grantee, {
             bogusLabel: "not an ssh login permission",
         });
     });
 
-    test('access ssh logins sees other logins and cannot create one', async () => {
-        expect(await io_utils.noThrow(api.select("grant 'access ssh logins' to " + grantee))).toSucceed();
+    test('list ssh logins sees other logins and cannot create one', async () => {
+        expect(await io_utils.noThrow(api.select("grant 'list ssh logins' to " + grantee))).toSucceed();
 
         let granteeApi = await loginAs(grantee, granteepw);
 
@@ -83,7 +83,7 @@ describe("ssh login access and manage permissions", () => {
         expect(await sshLoginExists(api, created)).toBe(false);
 
         await io_utils.ignoreError(granteeApi.logout());
-        await io_utils.noThrow(api.select("revoke 'access ssh logins' from " + grantee));
+        await io_utils.noThrow(api.select("revoke 'list ssh logins' from " + grantee));
     });
 
     test('manage ssh logins can add, update, and delete a login but cannot grant ssh', async () => {
