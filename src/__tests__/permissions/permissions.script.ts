@@ -199,39 +199,11 @@ describe('script execute permission tests', () => {
       new io_permission.ScriptPermission().resource(scriptName).grantee(grantee).revoke(api),
     );
     // Grammar: GRANT EXECUTE SCRIPT ON <name> TO <grantee> (keywords, not quoted privilege).
-    const grantSql =
-      'GRANT EXECUTE SCRIPT ON "' + scriptName + '" TO ' + grantee;
-    const grantResult = await io_utils.noThrow(api.select(grantSql));
-    // #region agent log
-    {
-      const payload = {
-        sessionId: 'a9b705',
-        runId: process.env.DEBUG_RUN_ID || 'script-msql',
-        hypothesisId: 'H1',
-        location: 'permissions.script.ts:MSQL-grant',
-        message: 'MSQL EXECUTE SCRIPT grant result',
-        data: {
-          grantSql,
-          errors: grantResult && (grantResult as any).errors,
-          message: grantResult && String((grantResult as any).message || '').slice(0, 200),
-          isArray: Array.isArray(grantResult),
-        },
-        timestamp: Date.now(),
-      };
-      try {
-        require('fs').appendFileSync(
-          '/vagrant/dm/.cursor/debug-a9b705.log',
-          JSON.stringify(payload) + '\n',
-        );
-      } catch (_e) { /* ignore */ }
-      fetch('http://localhost:7717/ingest/d9613878-9a76-46e3-9c79-0350bdc432a9', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': 'a9b705' },
-        body: JSON.stringify(payload),
-      }).catch(() => {});
-    }
-    // #endregion
-    expect(grantResult).toSucceed();
+    expect(
+      await io_utils.noThrow(
+        api.select('GRANT EXECUTE SCRIPT ON "' + scriptName + '" TO ' + grantee),
+      ),
+    ).toSucceed();
 
     const userApi = await loginAs(grantee, granteepw);
     const listed = await io_utils.noThrow(io_script.Script.list(userApi));
