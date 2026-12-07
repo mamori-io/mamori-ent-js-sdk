@@ -88,9 +88,16 @@ web_modules/
 # Yarn Integrity file
 .yarn-integrity
 
-# dotenv environment variables file
+# dotenv / local secrets (never publish)
 .env
 .env.test
+.google.env
+*.google.env
+.local*.json
+
+# compiled test output (not part of the SDK API surface)
+dist/__tests__
+**/__tests__/**
 
 # parcel-bundler cache (https://parceljs.org/)
 .cache
